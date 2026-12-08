@@ -4,10 +4,11 @@ import type {TriggerResponse, UiResponse} from '@devvit/web/shared'
 import {
   Endpoint,
   type ErrorResponse,
+  hints,
   type NextResponse,
   utcDate,
 } from '../shared/api.ts'
-import {CutError, getPreview, getToday, submitCut} from './db.ts'
+import {CutError, getPreview, getToday, recordHint, submitCut} from './db.ts'
 import {createDailyPost, dateForPost, getDailyPost} from './posts.ts'
 import {ensureScoreThread, shareReceipt} from './share.ts'
 
@@ -50,7 +51,7 @@ async function route(req: IncomingMessage, rsp: ServerResponse): Promise<void> {
       if (!userId) return fail(rsp, 401, 'Log in to play.')
       const name = username ?? (await reddit.getCurrentUsername())
       if (!name) return fail(rsp, 401, 'Log in to play.')
-      const action = await readAction(req)
+      const action = await readJson(req, 'Invalid tending.')
       return writeJson(
         rsp,
         await submitCut(subredditId, date, {id: userId, name}, action),
@@ -61,6 +62,25 @@ async function route(req: IncomingMessage, rsp: ServerResponse): Promise<void> {
       const {userId} = context
       if (!userId) return fail(rsp, 401, 'Log in to post your result.')
       return writeJson(rsp, await shareReceipt(postId, date, userId))
+    }
+    case `POST ${Endpoint.Join}`: {
+      await postContext()
+      if (!context.userId) return fail(rsp, 401, 'Log in to join.')
+      try {
+        await reddit.subscribeToCurrentSubreddit()
+        return writeJson(rsp, {joined: true})
+      } catch {
+        return writeJson(rsp, {joined: false})
+      }
+    }
+    case `POST ${Endpoint.Hint}`: {
+      await postContext()
+      if (!context.userId) return fail(rsp, 401, 'Log in to play.')
+      const value = await readJson(req, 'Invalid hint.')
+      const hint = hints.find(entry => entry === value)
+      if (!hint) return fail(rsp, 400, 'Invalid hint.')
+      await recordHint(context.userId, hint)
+      return writeJson(rsp, {seen: true})
     }
     case `GET ${Endpoint.Next}`: {
       const post = await getDailyPost(utcDate())
@@ -111,18 +131,18 @@ async function postContext() {
   return {postId, date}
 }
 
-async function readAction(req: IncomingMessage): Promise<unknown> {
+async function readJson(req: IncomingMessage, error: string): Promise<unknown> {
   const chunks: Buffer[] = []
   let bytes = 0
   for await (const chunk of req) {
     bytes += chunk.length
     if (bytes <= 1024) chunks.push(chunk)
   }
-  if (bytes > 1024) throw new CutError(400, 'Invalid tending.')
+  if (bytes > 1024) throw new CutError(400, error)
   try {
     return JSON.parse(Buffer.concat(chunks).toString())
   } catch {
-    throw new CutError(400, 'Invalid tending.')
+    throw new CutError(400, error)
   }
 }
 

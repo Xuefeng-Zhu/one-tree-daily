@@ -16,7 +16,13 @@ import {
   type SubmitResponse,
   type Today,
 } from '../shared/api.ts'
-import {geometry, growOvernight, rankedCuts} from '../shared/tree.ts'
+import {
+  applyAction,
+  fitness,
+  geometry,
+  growOvernight,
+  rankedCuts,
+} from '../shared/tree.ts'
 import {onReq} from './server.ts'
 
 const first = '2026-12-07'
@@ -59,6 +65,8 @@ let pinned: T1 | undefined
 let fallbackAuthor: boolean
 let deleted: boolean
 let lostPostResponse: boolean
+let subscriptionFails: boolean
+const subscriptions: (T2 | undefined)[] = []
 
 const server = createServer(async (req, rsp) => {
   const name = req.headers['x-test-user']
@@ -111,6 +119,14 @@ before(async () => {
   mock.method(redis, 'hGetAll', async (key: string) => ({...hashes.get(key)}))
   mock.method(
     redis,
+    'hSet',
+    async (key: string, fields: Record<string, string>) => {
+      hashes.set(key, {...hashes.get(key), ...fields})
+      return Object.keys(fields).length
+    },
+  )
+  mock.method(
+    redis,
     'hLen',
     async (key: string) => Object.keys(hashes.get(key) ?? {}).length,
   )
@@ -159,6 +175,10 @@ before(async () => {
   })
   mock.method(reddit, 'getNewPosts', () => ({all: async () => posts}))
   mock.method(reddit, 'getComments', () => ({all: async () => []}))
+  mock.method(reddit, 'subscribeToCurrentSubreddit', async () => {
+    if (subscriptionFails) throw new Error('Reddit subscription unavailable')
+    subscriptions.push(context.userId)
+  })
   mock.method(reddit, 'submitComment', async (options: CommentInput) => {
     if (options.runAs === 'APP') {
       const id: T1 = `t1_scores${options.id}`
@@ -204,10 +224,12 @@ beforeEach(() => {
   fallbackAuthor = false
   deleted = false
   lostPostResponse = false
+  subscriptionFails = false
+  subscriptions.length = 0
 })
 afterEach(() => mock.timers.reset())
 
-type Options = {user?: string; post?: T3; method?: string; payload?: object}
+type Options = {user?: string; post?: T3; method?: string; payload?: unknown}
 function request(
   path: string,
   {user = 'Alice', post = 't3_tree1', method = 'GET', payload}: Options = {},
@@ -219,7 +241,7 @@ function request(
       'x-test-post': post,
       'Content-Type': 'application/json',
     },
-    body: payload && JSON.stringify(payload),
+    body: payload === undefined ? undefined : JSON.stringify(payload),
   })
 }
 
@@ -271,6 +293,11 @@ test('only a real branch and a surviving wire tip are accepted, and scores come 
   ).json()
   assert.equal(accepted, true)
   assert.equal(result.score, 100)
+  assert.equal(
+    result.briefFit,
+    Math.round(fitness(applyAction(tree, best), brief)),
+  )
+  assert.equal((await (await request(Endpoint.Preview)).json()).streak, 1)
   assert.equal(result.agreement, null)
   assert.equal(result.community.tenders, 1)
   assert.deepEqual(result.peers, [])
@@ -530,4 +557,34 @@ test('unknown routes and wrong methods produce a JSON 404', async () => {
     assert.equal(response.status, 404)
     assert.deepEqual(await response.json(), {error: 'Not found.'})
   }
+})
+
+test('completed or dismissed hints are remembered per tender', async () => {
+  await install()
+  const remember = (hint: unknown, user?: string) =>
+    request(Endpoint.Hint, {method: 'POST', payload: hint, user})
+  assert.deepEqual((await today()).seenHints, [])
+  assert.equal((await remember('prune', 'Guest')).status, 401)
+  assert.equal((await remember('unknown')).status, 400)
+  const responses = await Promise.all([
+    remember('prune'),
+    remember('confirm'),
+    remember('prune'),
+  ])
+  for (const response of responses)
+    assert.deepEqual(await response.json(), {seen: true})
+  assert.deepEqual((await today()).seenHints, ['prune', 'confirm'])
+  assert.deepEqual((await today({user: 'Bob'})).seenHints, [])
+})
+
+test('joining subscribes the current tender and quietly allows a retry after failure', async () => {
+  await install()
+  const join = (user?: string) => request(Endpoint.Join, {method: 'POST', user})
+  assert.equal((await join('Guest')).status, 401)
+  subscriptionFails = true
+  assert.deepEqual(await (await join()).json(), {joined: false})
+  assert.deepEqual(subscriptions, [])
+  subscriptionFails = false
+  assert.deepEqual(await (await join()).json(), {joined: true})
+  assert.deepEqual(subscriptions, ['t2_alice'])
 })

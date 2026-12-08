@@ -1,4 +1,4 @@
-import type {Today} from '../shared/api.ts'
+import {type Hint, hints, type Today} from '../shared/api.ts'
 import {
   applyAction,
   cutPercent,
@@ -10,7 +10,6 @@ import {
 } from '../shared/tree.ts'
 import {createPainter} from './art.ts'
 
-const introKey = 'one-tree:intro:v1'
 const steps = [
   {
     title: 'Pick one branch to cut',
@@ -22,7 +21,7 @@ const steps = [
   },
   {
     title: 'See what falls overnight',
-    text: 'At midnight UTC, branches most tenders cut fall. Tomorrow you tend what’s left.',
+    text: 'At midnight UTC, branches with enough support fall.',
   },
 ]
 
@@ -54,8 +53,6 @@ export function setupIntro({tree, brief, date}: Today, beforeOpen: () => void) {
   const winter = date.slice(5, 7) === '12'
   let painter: ReturnType<typeof createPainter> | undefined
   let step = 0
-  let afterClose: (() => void) | undefined
-  let returnFocus: HTMLElement | undefined
 
   const showStep = () => {
     const current = steps[step]
@@ -114,11 +111,9 @@ export function setupIntro({tree, brief, date}: Today, beforeOpen: () => void) {
     heading.focus({preventScroll: true})
   }
 
-  const open = (focus: HTMLElement, onClose?: () => void) => {
+  const open = () => {
     if (dialog.open) return
     beforeOpen()
-    returnFocus = focus
-    afterClose = onClose
     step = 0
     dialog.showModal()
     painter = createPainter(canvas, {animate: false})
@@ -126,7 +121,7 @@ export function setupIntro({tree, brief, date}: Today, beforeOpen: () => void) {
   }
 
   launcher.disabled = false
-  launcher.addEventListener('click', () => open(launcher))
+  launcher.addEventListener('click', open)
   skip.addEventListener('click', () => dialog.close())
   next.addEventListener('click', () => {
     if (step === steps.length - 1) dialog.close()
@@ -138,24 +133,87 @@ export function setupIntro({tree, brief, date}: Today, beforeOpen: () => void) {
   dialog.addEventListener('close', () => {
     painter?.dispose()
     painter = undefined
-    try {
-      localStorage.setItem(introKey, 'seen')
-    } catch {
-      // The guide still works when browser storage is unavailable.
-    }
-    returnFocus?.focus({preventScroll: true})
-    afterClose?.()
+    launcher.focus({preventScroll: true})
   })
+}
 
-  return function openOnFirstVisit(focus: HTMLElement, onClose: () => void) {
-    let seen = false
-    try {
-      seen = localStorage.getItem(introKey) !== null
-    } catch {
-      // Treat unavailable storage as a new visit.
-    }
-    if (seen) return false
-    open(focus, onClose)
-    return true
+export function setupHints(
+  daily: Today,
+  storageKey: string,
+  persist: (hint: Hint) => Promise<unknown>,
+  onDismiss: () => void,
+) {
+  const seen = new Set(daily.seenHints)
+  const pending = new Set<Hint>()
+  const status = document.getElementById('hint-status')
+  const entries = {
+    prune: document.getElementById('tree'),
+    confirm: document.getElementById('action'),
+    wire: document.getElementById('wire'),
   }
+  const key = (hint: Hint) => `${storageKey}:${hint}`
+  let visible: Hint | undefined
+
+  function sync() {
+    for (const hint of pending) {
+      pending.delete(hint)
+      void persist(hint).catch(() => pending.add(hint))
+    }
+  }
+
+  function available(hint: Hint) {
+    return daily.firstVisit && !seen.has(hint)
+  }
+
+  function complete(hint: Hint) {
+    if (!available(hint)) return
+    seen.add(hint)
+    try {
+      localStorage.setItem(key(hint), '1')
+    } catch {
+      // The server can remember the hint when browser storage is unavailable.
+    }
+    pending.add(hint)
+    sync()
+  }
+
+  function show(hint?: Hint) {
+    const next = hint && available(hint) ? hint : undefined
+    if (visible === next) return
+    for (const name of hints) {
+      const mark = document.getElementById(`hint-${name}`)
+      if (mark) mark.hidden = name !== next
+      if (name === next)
+        entries[name]?.setAttribute('aria-describedby', `hint-${name}-text`)
+      else entries[name]?.removeAttribute('aria-describedby')
+    }
+    if (status) {
+      status.textContent = next
+        ? (document.getElementById(`hint-${next}-text`)?.textContent ?? '')
+        : ''
+    }
+    visible = next
+  }
+
+  if (daily.firstVisit) {
+    for (const hint of hints) {
+      const mark = document.getElementById(`hint-${hint}`)
+      mark?.querySelector('button')?.addEventListener('click', () => {
+        complete(hint)
+        onDismiss()
+        entries[hint]?.focus({preventScroll: true})
+      })
+      try {
+        if (!seen.has(hint) && localStorage.getItem(key(hint)) === '1') {
+          seen.add(hint)
+          pending.add(hint)
+        }
+      } catch {
+        // Seen hints are also loaded with the signed-in player's edition.
+      }
+    }
+    sync()
+  }
+
+  return {available, complete, show, sync}
 }

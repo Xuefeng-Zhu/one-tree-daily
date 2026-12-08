@@ -3,8 +3,10 @@ import {createHash} from 'node:crypto'
 import {test} from 'node:test'
 import {
   type Action,
+  applyAction,
   createTree,
   dailyBrief,
+  fitness,
   geometry,
   growOvernight,
   random,
@@ -16,6 +18,52 @@ import {
 } from './tree.ts'
 
 const date = '2026-12-07'
+
+test('briefs and tree snapshots through December 8 retain the archived values', () => {
+  const tree = createTree('one-tree/t5_garden/2026-12-07')
+  const growth = growOvernight(tree, [{cutId: 'root-0'}], date)
+  const brief = dailyBrief(tree, date)
+  const digest = (value: object) =>
+    createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  assert.equal(
+    digest({tree, brief}),
+    '88e30ac250475255ecf0b49215a7175962c43f1fe3b3e2be6ab5abd94c4cc975',
+  )
+  assert.equal(
+    digest({
+      tree: growth.tree,
+      brief: dailyBrief(growth.tree, '2026-12-08', brief),
+    }),
+    'eb2fb3ba9ecf31da70b43bec6c709024e7c4bd3f4477adcdc6e9823347949ad9',
+  )
+})
+
+test('60 daily briefs from December 9 rotate and have a visibly improving cut', () => {
+  let tree = createTree('one-tree/t5_garden/2026-12-07')
+  let previous = dailyBrief(tree, '2026-12-08')
+  const kinds: string[] = []
+  for (let offset = 0; offset < 60; offset++) {
+    const day = shiftDate('2026-12-09', offset)
+    const brief = dailyBrief(tree, day, previous)
+    assert.notEqual(brief.kind, previous.kind, day)
+    const best = rankedCuts(tree, brief)[0]
+    assert.ok(best, day)
+    assert.ok(
+      Math.round(fitness(applyAction(tree, best.id), brief)) >
+        Math.round(fitness(tree, brief)),
+      day,
+    )
+    kinds.push(brief.kind)
+    tree = growOvernight(tree, offset % 3 ? [{cutId: best.id}] : [], day).tree
+    previous = brief
+  }
+  for (let start = 0; start <= kinds.length - 7; start++) {
+    assert.ok(
+      new Set(kinds.slice(start, start + 7)).size >= 3,
+      `week starting ${start}`,
+    )
+  }
+})
 
 test('pre-weather rollover matches the archived growth, including its seeded bud', () => {
   const growth = growOvernight(

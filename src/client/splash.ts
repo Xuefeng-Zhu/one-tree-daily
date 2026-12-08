@@ -16,6 +16,7 @@ const label = element('start-label')
 const date = element<HTMLTimeElement>('splash-date')
 const brief = element('splash-brief')
 const community = element('splash-community')
+const streak = element('splash-streak')
 const note = element('splash-note')
 const art = createPainter(element<HTMLCanvasElement>('splash-tree'), {
   miniature: true,
@@ -41,18 +42,11 @@ async function refresh() {
     const weather = weatherForDate(preview.date)
     showWeather(element('splash-weather'), weather)
     const {tenders, lastNight} = preview
-    community.textContent = preview.open
-      ? `${tenders} ${tenders === 1 ? 'tender' : 'tenders'} today`
-      : `${tenders} ${tenders === 1 ? 'tender' : 'tenders'} that day`
+    community.textContent = `${tenders} ${tenders === 1 ? 'tender' : 'tenders'} cut`
     community.hidden = false
-    note.textContent = !preview.open
-      ? 'Visit this day’s tree.'
-      : tenders <= 2
-        ? 'Be one of the first to tend it.'
-        : lastNight?.tenders
-          ? `${lastNight.tenders} shaped it last night.`
-          : ''
-    note.hidden = !note.textContent
+    streak.textContent = `${preview.streak}-day streak`
+    streak.hidden = !preview.signedIn
+    note.hidden = true
     label.textContent = preview.played
       ? 'See your result'
       : preview.open && preview.signedIn

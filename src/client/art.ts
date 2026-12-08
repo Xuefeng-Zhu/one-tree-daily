@@ -31,7 +31,7 @@ type Scene = BranchStyle & {
   tree: Tree
   brief?: Brief
   winter?: boolean
-  spotlight?: {mark: CutMark; tool: 'prune' | 'wire'}
+  spotlight?: {mark: CutMark; tool: 'prune' | 'wire'; inPlace?: boolean}
   weather?: Weather | null
   yesterday?: Overnight
 }
@@ -438,7 +438,7 @@ function guidePath(
     paintPath(ctx, 'M-21 6 l6 3 l-3 5', red, 0.85)
     ctx.restore()
     ctx.textAlign = 'center'
-    ctx.fillStyle = red
+    ctx.fillStyle = '#6e3a29'
     ctx.fillText('LIGHT', x, 47)
   }
   ctx.restore()
@@ -664,14 +664,17 @@ function paintSpotlight(
   branch: PlacedBranch,
   mark: CutMark,
   wire: boolean,
+  inPlace?: boolean,
 ) {
   const [x, y] = branchPoint(branch, mark.t)
   const side = x < WIDTH / 2 ? 1 : -1
-  const shade = ctx.createRadialGradient(x, y, 17, x, y, 58)
-  shade.addColorStop(0, '#f6f0e300')
-  shade.addColorStop(1, '#f6f0e3b5')
-  ctx.fillStyle = shade
-  ctx.fillRect(-WIDTH / 2, -HEIGHT / 2, WIDTH * 2, HEIGHT * 2)
+  if (!inPlace) {
+    const shade = ctx.createRadialGradient(x, y, 17, x, y, 58)
+    shade.addColorStop(0, '#f6f0e300')
+    shade.addColorStop(1, '#f6f0e3b5')
+    ctx.fillStyle = shade
+    ctx.fillRect(-WIDTH / 2, -HEIGHT / 2, WIDTH * 2, HEIGHT * 2)
+  }
   ctx.save()
   ctx.translate(x, y)
   ctx.scale(side, 1)
@@ -841,9 +844,9 @@ export function createPainter(
     }
     guidePath(ctx, view.brief, true)
     if (view.spotlight) {
-      const {mark, tool} = view.spotlight
+      const {mark, tool, inPlace} = view.spotlight
       const branch = branches.find(item => item.id === mark.id)
-      if (branch) paintSpotlight(ctx, branch, mark, tool === 'wire')
+      if (branch) paintSpotlight(ctx, branch, mark, tool === 'wire', inPlace)
     }
   }
 

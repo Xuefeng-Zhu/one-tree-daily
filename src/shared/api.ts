@@ -5,6 +5,8 @@ export const Endpoint = {
   Today: '/api/today',
   Result: '/api/result',
   Share: '/api/share',
+  Join: '/api/join',
+  Hint: '/api/hint',
   Next: '/api/next',
   OnMenuNewPost: '/internal/on/menu/new-post',
   OnAppInstall: '/internal/on/app/install',
@@ -30,6 +32,7 @@ export type Overnight = GrowthDiff & {
 export type Community = GrowthDiff & {tomorrow: Tree; tomorrowDate: string}
 export type Receipt = {score: number; streak: number}
 export type Result = Receipt & {
+  briefFit: number
   agreement: number | null
   echoed: number
   peers: string[]
@@ -48,7 +51,11 @@ export type Preview = {
   open: boolean
   signedIn: boolean
   played: boolean
+  streak: number
 }
+
+export const hints = ['prune', 'confirm', 'wire'] as const
+export type Hint = (typeof hints)[number]
 
 export type Today = {
   date: string
@@ -59,6 +66,7 @@ export type Today = {
   open: boolean
   signedIn: boolean
   firstVisit: boolean
+  seenHints: Hint[]
   tenders: number
   streak: number
   result: Result | null

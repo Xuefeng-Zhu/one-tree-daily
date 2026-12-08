@@ -5,6 +5,8 @@ import {
   DAY_MS,
   dayStart,
   type GrowthDiff,
+  type Hint,
+  hints,
   type Overnight,
   type OvernightMove,
   type Preview,
@@ -16,12 +18,14 @@ import {
 } from '../shared/api.ts'
 import {
   type Action,
+  applyAction,
   type Brief,
   CUT_PERCENT,
   createTree,
   cutPercent,
   cutSupport,
   dailyBrief,
+  fitness,
   geometry,
   growOvernight,
   MAX_BEND,
@@ -55,6 +59,7 @@ const snapshotKey = (date: string) => `tree:${date}:snapshot`
 const cutsKey = (date: string) => `tree:${date}:cuts`
 const savedKey = (date: string, userId: string) => `tree:${date}:user:${userId}`
 const streakKey = (userId: string) => `tree:streak:${userId}`
+const hintKey = (userId: string) => `tree:hints:${userId}`
 export const shareKey = (date: string, userId: string) =>
   `tree:${date}:shared:${userId}`
 export const postDateKey = (postId: T3) => `tree:post-date:${postId}`
@@ -242,7 +247,7 @@ export async function advanceTree(
           date: nextDate,
           firstDate,
           tree,
-          brief: dailyBrief(tree, nextDate),
+          brief: dailyBrief(tree, nextDate, prior?.brief),
           lastNight,
           nightVotes,
         }
@@ -271,12 +276,14 @@ export async function getPreview(
   date: string,
   userId?: string,
 ): Promise<Preview | null> {
-  const [snapshot, tenders, vote] = await Promise.all([
+  const [snapshot, tenders, vote, rawStreak] = await Promise.all([
     getSnapshot(date),
     redis.hLen(cutsKey(date)),
     userId ? redis.get(savedKey(date, userId)) : undefined,
+    userId ? redis.get(streakKey(userId)) : undefined,
   ])
   if (!snapshot) return null
+  const streak = parse<Streak>(rawStreak)
   return {
     date,
     tree: snapshot.tree,
@@ -286,6 +293,9 @@ export async function getPreview(
     open: isOpen(date),
     signedIn: Boolean(userId),
     played: Boolean(vote),
+    streak:
+      parse<SavedCut>(vote)?.streak ??
+      (streak?.date === shiftDate(date, -1) ? streak.count : 0),
   }
 }
 
@@ -321,6 +331,12 @@ async function getResult(
       }
   return {
     score: saved.score,
+    briefFit: Math.round(
+      fitness(
+        applyAction(tree, saved.action.cutId, saved.action.wire),
+        snapshot.brief,
+      ),
+    ),
     streak: saved.streak,
     agreement: others.length
       ? Math.round((100 * echoed) / others.length)
@@ -353,10 +369,11 @@ export async function getToday(
   const {tree, brief} = snapshot
   const saved = parse<SavedCut>(rawSaved)
   const streak = parse<Streak>(rawStreak)
-  const [yesterday, tenders, result] = await Promise.all([
+  const [yesterday, tenders, result, seen] = await Promise.all([
     getOvernight(snapshot, userId),
     redis.hLen(cutsKey(date)),
     userId && saved ? getResult(snapshot, userId, saved) : null,
+    userId ? redis.hGetAll(hintKey(userId)) : null,
   ])
   return {
     date,
@@ -367,12 +384,17 @@ export async function getToday(
     open: isOpen(date),
     signedIn: Boolean(userId),
     firstVisit: !streak,
+    seenHints: hints.filter(hint => seen?.[hint] === '1'),
     tenders,
     streak:
       saved?.streak ??
       (streak?.date === shiftDate(date, -1) ? streak.count : 0),
     result,
   }
+}
+
+export async function recordHint(userId: string, hint: Hint) {
+  await redis.hSet(hintKey(userId), {[hint]: '1'})
 }
 
 export async function getReceipt(

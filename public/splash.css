@@ -40,6 +40,7 @@ body.splash {
 }
 
 .splash-community,
+.splash-streak,
 .splash-note {
   color: var(--muted);
   font-size: 11px;

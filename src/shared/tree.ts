@@ -311,7 +311,10 @@ export function rankedCuts(tree: Tree, brief: Goal) {
     .sort((a, b) => b.gain - a.gain || a.id.localeCompare(b.id))
 }
 
-export function dailyBrief(tree: Tree, date: string): Brief {
+const BRIEF_ROTATION_START = '2026-12-09'
+const briefRotation = ['light', 'moon', 'eave', 'balance'] as const
+
+export function dailyBrief(tree: Tree, date: string, previous?: Brief): Brief {
   const rng = random(`${date}/brief`)
   const tips = geometry(tree).filter(branch => branch.tip)
   const side = rng() < 0.5 ? -1 : 1
@@ -339,14 +342,61 @@ export function dailyBrief(tree: Tree, date: string): Brief {
   ]
   const offset = Math.floor(rng() * candidates.length)
   const ordered = candidates.slice(offset).concat(candidates.slice(0, offset))
-  const brief = ordered.find(
-    candidate => (rankedCuts(tree, candidate)[0]?.gain ?? 0) > 0,
-  ) ?? {kind: 'eave', y: highest.y + 37}
+  const brief =
+    date < BRIEF_ROTATION_START
+      ? (ordered.find(
+          candidate => (rankedCuts(tree, candidate)[0]?.gain ?? 0) > 0,
+        ) ?? ({kind: 'eave', y: highest.y + 37} as const))
+      : rotatingGoal(tree, date, candidates, tips, moonTip, previous)
   const {title, line} = briefs[brief.kind]
   return {
     ...brief,
     title,
     description: line(brief.kind === 'light' ? brief.side : 1),
+  }
+}
+
+function rotatingGoal(
+  tree: Tree,
+  date: string,
+  candidates: Goal[],
+  tips: PlacedBranch[],
+  moonTip: PlacedBranch,
+  previous?: Brief,
+): Goal {
+  const day = (Date.parse(date) - Date.parse(BRIEF_ROTATION_START)) / 86_400_000
+  const start = day % briefRotation.length
+  // Alternate the pairs of goals. The previous kind handles the archived handoff.
+  const alternateIndex = (start + 2) % briefRotation.length
+  const order = [briefRotation[start], briefRotation[alternateIndex]]
+  const priorKind = previous?.title === 'Rest day' ? undefined : previous?.kind
+  const pool = candidates.filter(
+    goal => order.includes(goal.kind) && goal.kind !== priorKind,
+  )
+  const preferred = pool.find(goal => goal.kind === order[0])
+  const alternate = pool.find(goal => goal.kind === order[1])
+  for (const goal of [preferred, alternate]) {
+    if (!goal) continue
+    const before = fitness(tree, goal)
+    const best = rankedCuts(tree, goal)[0]
+    if (Math.round(before + (best?.gain ?? 0)) > Math.round(before)) return goal
+  }
+
+  // Sparse canopies need a stronger target to outweigh the cost of losing foliage.
+  if (
+    (order.includes('eave') && priorKind !== 'eave') ||
+    priorKind === 'moon'
+  ) {
+    return {kind: 'eave', y: Math.max(...tips.map(tip => tip.y)) + 48}
+  }
+  const reach = Math.max(
+    ...tips.map(tip => Math.hypot(tip.x - moonTip.x, tip.y - moonTip.y)),
+  )
+  return {
+    kind: 'moon',
+    x: moonTip.x,
+    y: moonTip.y,
+    radius: Math.max(34, reach * 4),
   }
 }
 

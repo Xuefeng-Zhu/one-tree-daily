@@ -1,6 +1,7 @@
 import {
   Endpoint,
   type ErrorResponse,
+  type Hint,
   type NextResponse,
   type Preview,
   type ShareResponse,
@@ -25,6 +26,15 @@ export const getToday = () => request<Today>(Endpoint.Today)
 export const getNext = () => request<NextResponse>(Endpoint.Next)
 export const postResult = () =>
   request<ShareResponse>(Endpoint.Share, {method: 'POST'})
+export const joinSubreddit = () =>
+  request<{joined: boolean}>(Endpoint.Join, {method: 'POST'})
+export const postHint = (hint: Hint) =>
+  request<{seen: boolean}>(Endpoint.Hint, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(hint),
+    keepalive: true,
+  })
 export const submitResult = (action: Action) =>
   request<SubmitResponse>(Endpoint.Result, {
     method: 'POST',

@@ -17,8 +17,36 @@
         <div class="nameplate">
           <h1>One <i>Tree</i></h1>
           <div class="header-actions">
-            <button type="button" class="help" id="how-to" disabled>
-              How to play
+            <button
+              type="button"
+              class="icon-button"
+              id="how-to"
+              aria-label="How to play"
+              title="How to play"
+              aria-haspopup="dialog"
+              disabled
+            >
+              <span aria-hidden="true">?</span>
+            </button>
+            <button
+              type="button"
+              class="icon-button"
+              id="clear"
+              aria-label="Reset cut and wire"
+              title="Reset cut and wire"
+              hidden
+            >
+              <span aria-hidden="true">↶</span>
+            </button>
+            <button
+              type="button"
+              id="replay-again"
+              class="icon-button"
+              aria-label="Replay overnight growth"
+              title="Replay overnight growth"
+              hidden
+            >
+              <span aria-hidden="true">↺</span>
             </button>
             <button
               type="button"
@@ -45,12 +73,12 @@
                 />
                 <path class="sound-off" d="m13 8 4 4m0-4-4 4" />
               </svg>
-              <span class="sound-label">Sound</span>
             </button>
           </div>
         </div>
         <div class="dateline">
           <time id="date"></time>
+          <span id="tenders"></span>
           <span id="streak"></span>
         </div>
         <div class="overnight-move" id="overnight-move" role="status" hidden>
@@ -60,6 +88,7 @@
       </header>
 
       <section id="garden" aria-label="Tend the tree">
+        <p id="hint-status" class="visually-hidden" role="status"></p>
         <div class="brief">
           <div class="brief-top">
             <div class="brief-labels">
@@ -88,6 +117,16 @@
               aria-label="Bonsai. Use the arrow keys to preview a cut. In Wire mode, use the arrow keys to pick a tip and brackets to bend it."
             ></canvas>
             <div class="scene-corners" aria-hidden="true"></div>
+            <div class="coach coach-tree" id="hint-prune" hidden>
+              <p id="hint-prune-text">Tap a branch to preview your cut</p>
+              <button
+                type="button"
+                class="icon-button"
+                aria-label="Dismiss branch hint"
+              >
+                ×
+              </button>
+            </div>
             <span class="scene-label eyebrow" id="scene-label" hidden
               >Last night</span
             >
@@ -95,19 +134,6 @@
               Skip <span id="replay-arrow" aria-hidden="true">→</span>
             </button>
           </div>
-          <figcaption class="specimen-caption" id="yesterday">
-            <div><span id="tenders"></span><span id="overnight"></span></div>
-            <button
-              type="button"
-              id="replay-again"
-              class="icon-button"
-              aria-label="Replay overnight growth"
-              title="Replay overnight growth"
-              hidden
-            >
-              ↺
-            </button>
-          </figcaption>
         </figure>
 
         <div class="controls">
@@ -127,13 +153,30 @@
               <span class="tool-icon coil-icon" aria-hidden="true">∿</span>
               Wire
             </button>
-            <button type="button" id="clear" class="tool clear" hidden>
-              Clear
-            </button>
           </fieldset>
-          <p id="instructions" class="instructions" aria-live="polite">
-            Tap a branch to preview your cut.
-          </p>
+          <div class="coach coach-wire" id="hint-wire" hidden>
+            <p id="hint-wire-text">Optional: wire one tip to bend it</p>
+            <button
+              type="button"
+              class="icon-button"
+              aria-label="Dismiss Wire hint"
+            >
+              ×
+            </button>
+          </div>
+          <p id="instructions" class="instructions" aria-live="polite"></p>
+          <div class="coach coach-confirm" id="hint-confirm" hidden>
+            <p id="hint-confirm-text">
+              Confirm to cut. Branches with enough support fall at midnight
+            </p>
+            <button
+              type="button"
+              class="icon-button"
+              aria-label="Dismiss Confirm hint"
+            >
+              ×
+            </button>
+          </div>
           <button class="primary" id="action" type="button" disabled>
             Confirm cut <span aria-hidden="true">→</span>
           </button>
@@ -157,29 +200,22 @@
           </header>
           <div class="result-metrics">
             <div>
-              <strong id="score"></strong><span class="score-max"> / 100</span
-              ><small>Brief score</small>
+              <strong id="score"></strong><small>Score / 100</small>
             </div>
             <div>
-              <strong id="result-streak"></strong><small>Day streak</small>
+              <strong id="result-fit"></strong><span class="score-max">%</span>
+              <small>Brief fit</small>
             </div>
             <div>
               <strong id="agreement"></strong
               ><span class="score-max" id="agreement-unit">%</span
               ><small>Agreement</small>
             </div>
-            <p class="score-note">
-              Score measures how much your cut helped today’s brief. The best
-              cut alone scores 100, and wiring can help you reach 100.
-            </p>
-          </div>
-          <div class="community">
-            <p id="echo"></p>
-            <div class="people">
-              <div id="avatars" class="avatars" aria-hidden="true"></div>
-              <ul id="names" class="names" aria-label="Other tenders"></ul>
+            <div>
+              <strong id="result-streak"></strong><small>Day streak</small>
             </div>
           </div>
+          <p class="community" id="echo"></p>
           <div class="tomorrow">
             <div class="preview-frame">
               <canvas
@@ -192,19 +228,21 @@
               <p class="eyebrow" id="forecast-label">Tomorrow’s tree</p>
               <p id="prediction"></p>
               <p id="forecast-detail"></p>
+              <p id="forecast-weather"></p>
             </div>
           </div>
           <div class="share">
             <button class="primary" id="share" type="button">
-              Post to comments <span id="share-icon" aria-hidden="true">↗</span>
+              Share to comments
+              <span id="share-icon" aria-hidden="true">↗</span>
             </button>
-            <small class="share-note" id="share-status" role="status"
-              >Share your score and streak under your Reddit username.</small
-            >
+            <button class="secondary" id="join" type="button" hidden></button>
+            <p class="visually-hidden" id="share-status" role="status"></p>
+            <p class="visually-hidden" id="join-status" role="status"></p>
           </div>
           <footer class="return">
             <div>
-              <span id="countdown-label">Next UTC day in</span>
+              <span id="countdown-label">Midnight UTC in</span>
               <time id="countdown"></time>
             </div>
             <a id="next-date" href="/" hidden>Tend today’s tree →</a>

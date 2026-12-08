@@ -1,4 +1,4 @@
-import {canRunAsUser, navigateTo} from '@devvit/web/client'
+import {canRunAsUser, context, navigateTo} from '@devvit/web/client'
 import type {GrowthDiff, OvernightMove, Result, Today} from '../shared/api.ts'
 import {
   type Action,
@@ -10,14 +10,23 @@ import {
   MAX_BEND,
   type PlacedBranch,
   type Point,
+  rankedCuts,
   subtree,
   type Weather,
   type Wire,
   weatherForDate,
+  weatherNotes,
 } from '../shared/tree.ts'
 import {type CutMark, createPainter, REPLAY_MS, SNIP_MS} from './art.ts'
-import {getNext, getToday, postResult, submitResult} from './fetch.ts'
-import {setupIntro} from './intro.ts'
+import {
+  getNext,
+  getToday,
+  joinSubreddit,
+  postHint,
+  postResult,
+  submitResult,
+} from './fetch.ts'
+import {setupHints, setupIntro} from './intro.ts'
 import {playSound, soundIsMuted, toggleSound, unlockSound} from './sound.ts'
 import {showWeather} from './weather.ts'
 
@@ -28,7 +37,7 @@ type GardenElements = {
   date: HTMLTimeElement
   fitness: HTMLMeterElement
   'manual-share': HTMLDialogElement
-  names: HTMLUListElement
+  join: HTMLButtonElement
   'next-date': HTMLAnchorElement
   prune: HTMLButtonElement
   replay: HTMLButtonElement
@@ -92,6 +101,9 @@ let previewPainter: ReturnType<typeof createPainter> | undefined
 let nextUrl: string | null = null
 let nextCheck = 0
 let refreshing = false
+let coach: ReturnType<typeof setupHints> | undefined
+let suggestedCut: CutMark | undefined
+let reviewingWire = false
 
 function canTend() {
   return daily?.signedIn && daily.open && Date.now() < daily.closesAt
@@ -142,13 +154,7 @@ $('sound').addEventListener('click', () => {
 updateSound()
 
 function setStreak(streak: number) {
-  $('streak').textContent = !daily.signedIn
-    ? 'Garden visitor'
-    : streak
-      ? `${streak}-day streak`
-      : daily.firstVisit
-        ? 'First visit'
-        : 'Welcome back'
+  $('streak').textContent = daily.signedIn ? `${streak}-day streak` : ''
 }
 
 function updateFit(value: number) {
@@ -172,7 +178,9 @@ function instruction(text: string) {
 
 function updatePlay() {
   if (!canTend() || !branches.length) {
+    coach?.show()
     $('tools').hidden = true
+    $('clear').hidden = true
     $('fit').hidden = true
     canvas.tabIndex = -1
     canvas.setAttribute('role', 'img')
@@ -212,8 +220,19 @@ function updatePlay() {
   $('prune').setAttribute('aria-pressed', String(!wiring))
   $('wire').setAttribute('aria-pressed', String(wiring))
   $('wire').disabled = !availableTips.length
-  $('clear').hidden = wiring ? !wire : !cut
-  $('clear').setAttribute('aria-label', wiring ? 'Clear wire' : 'Clear cut')
+  const reset = $('clear')
+  reset.hidden = wiring ? !wire : !cut
+  reset.ariaLabel = wiring ? 'Clear wire' : 'Reset cut and wire'
+  reset.title = reset.ariaLabel
+  const hint =
+    replaying || submitting
+      ? undefined
+      : !cut
+        ? 'prune'
+        : reviewingWire && availableTips.length
+          ? 'wire'
+          : 'confirm'
+  coach?.show(hint)
 
   if (wiring) {
     instruction(
@@ -221,25 +240,12 @@ function updatePlay() {
         ? 'Drag again to adjust the copper wire.'
         : 'Drag a marked tip to bend it.',
     )
-  } else if (hover && activePointer) {
-    instruction('Release to select this cut.')
-  } else if (hover && cut && hover.id !== cut.id) {
-    instruction('Click a branch to switch cuts.')
-  } else if (cut) {
-    const cutBranches = subtree(daily.tree, cut.id)
-    const leaves = branches.filter(
-      branch => branch.tip && cutBranches.has(branch.id),
-    ).length
-    const next = availableTips.length
-      ? 'Wire a tip or confirm.'
-      : 'Confirm to save your cut.'
-    instruction(`${plural(leaves, 'tip')} in your cut. ${next}`)
   } else {
-    instruction('Tap a branch to preview your cut.')
+    instruction('')
   }
 
   $('action').disabled = !cut || submitting
-  buttonLabel($('action'), wire?.angle ? 'Confirm tending' : 'Confirm cut')
+  buttonLabel($('action'), reviewingWire ? 'Save cut' : 'Confirm cut')
   updateFit(
     fitness(applyAction(daily.tree, candidate?.id, previewWire), daily.brief),
   )
@@ -256,6 +262,10 @@ function updatePlay() {
       tips,
       winter,
       weather,
+      spotlight:
+        hint === 'prune' && coach?.available('prune') && suggestedCut
+          ? {mark: suggestedCut, tool: 'prune', inPlace: true}
+          : undefined,
     })
   }
 }
@@ -276,6 +286,7 @@ function replayOvernight() {
   if (submitting || motion.matches || !daily.yesterday) return
   finishReplay()
   replaying = true
+  coach?.show()
   hover = null
   $('scene-label').hidden = false
   $('replay').hidden = false
@@ -366,6 +377,7 @@ function nearestAlong(start: Point, end: Point, radius: number) {
 
 function selectCut(target: CutMark) {
   cut = target
+  coach?.complete('prune')
   hover = null
   if (wire && subtree(daily.tree, cut.id).has(wire.branchId)) wire = null
   updatePlay()
@@ -396,7 +408,7 @@ canvas.addEventListener('pointerdown', event => {
     activePointer = {id: event.pointerId, tip, angle, start: point, previous}
     updatePlay()
   } else {
-    const radius = painter.hitRadius(event.pointerType === 'mouse' ? 10 : 16)
+    const radius = painter.hitRadius(event.pointerType === 'mouse' ? 10 : 20)
     const target = nearestBranch(point, radius)
     activePointer = {id: event.pointerId, point, target, radius}
     previewCut(target)
@@ -449,6 +461,8 @@ canvas.addEventListener('pointerup', event => {
   unlockSound()
   if ('tip' in drag) {
     if (wire && Math.abs(wire.angle - drag.angle) > 0.04) {
+      coach?.complete('wire')
+      updatePlay()
       navigator.vibrate?.(9)
       playSound('wire')
     }
@@ -489,6 +503,7 @@ canvas.addEventListener('keydown', event => {
       MAX_BEND,
     )
     wire = {branchId: tip, angle}
+    coach?.complete('wire')
     playSound('wire')
     updatePlay()
   } else if (
@@ -542,7 +557,10 @@ $('clear').addEventListener('click', () => {
   finishReplay()
   wire = null
   hover = null
-  if (mode === 'prune') cut = null
+  if (mode === 'prune') {
+    cut = null
+    reviewingWire = false
+  }
   updatePlay()
   canvas.focus({preventScroll: true})
 })
@@ -579,7 +597,7 @@ function tick() {
       .join(':')
     timer.dateTime = `PT${parts[0]}H${parts[1]}M${parts[2]}S`
     $('countdown-label').textContent = seconds
-      ? 'Next UTC day in'
+      ? 'Midnight UTC in'
       : 'This tending day has ended.'
   }
   if (!seconds && daily.open) {
@@ -617,18 +635,6 @@ function updateResult(data: Result) {
       : data.echoed
         ? `${data.echoed} of ${plural(otherTenders, 'other tender')} made a similar cut.`
         : `Your cut stood alone among ${plural(otherTenders, 'other tender')}.`
-  $('avatars').replaceChildren()
-  $('names').replaceChildren()
-  for (const name of data.peers) {
-    const handle = document.createElement('li')
-    handle.textContent = `u/${name}`
-    $('names').append(handle)
-    const avatar = document.createElement('span')
-    avatar.className = 'avatar'
-    avatar.textContent = name.charAt(0).toUpperCase()
-    $('avatars').append(avatar)
-  }
-
   $('forecast-label').textContent = open
     ? 'Tomorrow’s tree'
     : 'After overnight growth'
@@ -640,12 +646,15 @@ function updateResult(data: Result) {
       ? 'Your branch fell overnight'
       : 'Your branch stayed'
   $('forecast-detail').textContent = growthDescription(data.community)
+  const forecast = weatherForDate(data.community.tomorrowDate)
+  $('forecast-weather').textContent =
+    `Forecast · ${forecast ? weatherNotes[forecast].label : '—'}`
   previewPainter ??= createPainter($('tomorrow-tree'), {miniature: true})
   previewPainter.show({
     tree: data.community.tomorrow,
     buds: new Set(data.community.buds),
     winter: data.community.tomorrowDate.slice(5, 7) === '12',
-    weather: weatherForDate(data.community.tomorrowDate),
+    weather: forecast,
   })
   if (data.shared) markShared()
 }
@@ -654,11 +663,16 @@ function showResult(data: Result, focus = false) {
   const moveFocus = focus || $('garden').contains(document.activeElement)
   clearTimeout(replayTimer)
   painter.dispose()
-  setStreak(data.streak)
+  coach?.show()
+  $('clear').hidden = true
+  $('replay-again').hidden = true
+  $('streak').hidden = true
+  $('tenders').hidden = true
   $('garden').hidden = true
   $('finished').hidden = false
   $('result-brief').textContent = daily.brief.title
   $('score').textContent = String(data.score)
+  $('result-fit').textContent = String(data.briefFit)
   $('result-streak').textContent = String(data.streak)
   updateResult(data)
   tick()
@@ -691,13 +705,22 @@ async function confirmCut() {
   if (!cut) return
   unlockSound()
   finishReplay()
+  hover = null
+  coach?.complete('confirm')
+  if (!reviewingWire && coach?.available('wire') && survivingTips().length) {
+    reviewingWire = true
+    updatePlay()
+    return
+  }
   submitting = true
+  coach?.show()
   $('action').disabled = true
   buttonLabel($('action'), 'Saving cut…')
   const selected: Action = {cutId: cut.id}
   if (wire && Math.abs(wire.angle) > 0.005) selected.wire = wire
   try {
     const {result: data, accepted} = await submitResult(selected)
+    if (reviewingWire) coach?.complete('wire')
     if (accepted) {
       navigator.vibrate?.(18)
       playSound('snip')
@@ -762,7 +785,7 @@ async function shareResult(event: MouseEvent) {
       markShared()
       playSound('copy')
     } else {
-      buttonLabel($('share'), 'Post to comments')
+      buttonLabel($('share'), 'Share to comments')
       await copyResult(result.share)
     }
   } finally {
@@ -771,6 +794,23 @@ async function shareResult(event: MouseEvent) {
   }
 }
 
+const join = $('join')
+const subreddit = context?.subredditName
+if (subreddit) join.textContent = `Join r/${subreddit} to see what falls`
+
+async function joinCommunity(event: MouseEvent) {
+  join.disabled = true
+  const allowed = await canRunAsUser(event).catch(() => false)
+  const response = allowed ? await joinSubreddit().catch(() => null) : null
+  if (response?.joined) {
+    join.textContent = 'Joined'
+    $('join-status').textContent = `Joined r/${subreddit}`
+  } else {
+    join.disabled = false
+  }
+}
+
+join.addEventListener('click', event => void joinCommunity(event))
 $('action').addEventListener('click', () => void confirmCut())
 $('share').addEventListener('click', event => void shareResult(event))
 
@@ -779,13 +819,15 @@ async function openGarden() {
   weather = weatherForDate(daily.date)
   showWeather($('weather'), weather)
   showWeather($('result-weather'), weather)
-  const openIntro = setupIntro(daily, () => {
+  join.hidden = !daily.signedIn || !subreddit
+  setupIntro(daily, () => {
     cancelDrag()
     finishReplay()
   })
   $('date').dateTime = daily.date
   $('date').textContent = dateFormat.format(new Date(`${daily.date}T00:00:00Z`))
   setStreak(daily.streak)
+  $('tenders').textContent = `${plural(daily.tenders, 'tender')} cut`
   if (daily.yesterday?.mine) showOvernightMove(daily.yesterday.mine)
   if (daily.result) {
     showResult(daily.result)
@@ -793,30 +835,25 @@ async function openGarden() {
     winter = daily.date.slice(5, 7) === '12'
     branches = geometry(daily.tree)
     baseFit = fitness(daily.tree, daily.brief)
+    if (canTend() && daily.firstVisit && context?.userId && branches.length) {
+      coach = setupHints(
+        daily,
+        `one-tree:hints:${context.subredditId}:${context.userId}`,
+        postHint,
+        updatePlay,
+      )
+      if (coach.available('prune')) {
+        const best = rankedCuts(daily.tree, daily.brief)[0]
+        if (best) suggestedCut = {id: best.id, t: 0.56}
+      }
+    }
     $('brief-title').textContent = daily.brief.title
     $('brief-description').textContent = daily.brief.description
     $('fit').style.setProperty('--base', `${Math.round(baseFit)}%`)
     $('fit').hidden = !canTend() || !branches.length
-    $('tenders').textContent = daily.yesterday
-      ? daily.yesterday.tenders === 0
-        ? 'The tree grew quietly overnight.'
-        : `${plural(daily.yesterday.tenders, 'tender')} shaped this tree last night.`
-      : 'This tree was planted today.'
-    $('overnight').textContent = daily.yesterday
-      ? growthDescription(daily.yesterday)
-      : daily.tenders <= 2
-        ? 'Be one of the first to tend it.'
-        : `${plural(daily.tenders, 'tender')} today`
     updatePlay()
-    if (
-      !daily.firstVisit ||
-      !openIntro(
-        canTend() && branches.length ? canvas : $('how-to'),
-        replayOvernight,
-      )
-    ) {
-      replayOvernight()
-    }
+    $('replay-again').hidden = !daily.yesterday || motion.matches
+    replayOvernight()
     tick()
   }
   window.setInterval(tick, 1000)
@@ -824,6 +861,7 @@ async function openGarden() {
     if (daily.open) void refreshResult()
   }, 30_000)
   document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) coach?.sync()
     tick()
     void refreshResult()
   })
