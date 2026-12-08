@@ -3,9 +3,9 @@ import type {GrowthDiff, OvernightMove, Result, Today} from '../shared/api.ts'
 import {
   type Action,
   applyAction,
+  assessFit,
   branchPoint,
   clamp,
-  fitness,
   geometry,
   MAX_BEND,
   type PlacedBranch,
@@ -26,6 +26,7 @@ import {
   postResult,
   submitResult,
 } from './fetch.ts'
+import {setupGrowthHistory} from './growth-history.ts'
 import {setupHints, setupIntro} from './intro.ts'
 import {playSound, soundIsMuted, toggleSound, unlockSound} from './sound.ts'
 import {showWeather} from './weather.ts'
@@ -64,6 +65,7 @@ function buttonLabel(button: HTMLButtonElement, label: string) {
 
 const canvas = $('tree')
 const painter = createPainter(canvas)
+const showGrowthHistory = setupGrowthHistory()
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
 const dateFormat = new Intl.DateTimeFormat('en-US', {
   weekday: 'short',
@@ -84,7 +86,8 @@ type WireDrag = {
 
 let daily: Today
 let branches: PlacedBranch[] = []
-let baseFit = 0
+let baseFit: ReturnType<typeof assessFit>
+let cutHeat = new Map<string, number>()
 let cut: CutMark | null = null
 let hover: CutMark | null | undefined = null
 let wire: Wire | null = null
@@ -157,13 +160,66 @@ function setStreak(streak: number) {
   $('streak').textContent = daily.signedIn ? `${streak}-day streak` : ''
 }
 
-function updateFit(value: number) {
-  const current = Math.round(value)
+const fitLabels = {
+  balance: 'Left/right balance',
+  eave: 'Roofline clearance',
+  light: 'Canopy toward the light',
+  moon: 'Moon clearance',
+}
+
+function setText(node: HTMLElement, text: string) {
+  if (node.textContent !== text) node.textContent = text
+}
+
+function updateFit(value: ReturnType<typeof assessFit>, previewing: boolean) {
+  const current = Math.round(value.fit)
+  const before = Math.round(baseFit.fit)
+  const delta = current - before
+  const change =
+    delta === 0 ? 'no change' : `${delta > 0 ? '+' : '−'}${Math.abs(delta)} pt`
   const fit = $('fit')
   $('fitness').value = current
-  $('fit-value').textContent = `${current}%`
+  setText(
+    $('fit-value'),
+    previewing ? `${before}% → ${current}% (${change})` : `${current}%`,
+  )
   fit.style.setProperty('--fit', `${current}%`)
-  fit.classList.toggle('is-lower', value < baseFit - 0.1)
+  fit.classList.toggle('is-lower', delta < 0)
+  fit.classList.toggle('is-higher', delta > 0)
+  if (daily.brief.kind === 'balance') {
+    const left = baseFit.left.toFixed(1)
+    const right = baseFit.right.toFixed(1)
+    setText(
+      $('fit-weight'),
+      previewing
+        ? `Weight · Left ${left} → ${value.left.toFixed(1)} · Right ${right} → ${value.right.toFixed(1)}`
+        : `Weight · Left ${left} · Right ${right}`,
+    )
+  }
+}
+
+function updateCutHeat() {
+  const entries = Object.entries(daily.cutCounts)
+  const peak = Math.max(1, ...entries.map(([, count]) => count))
+  cutHeat = new Map(entries.map(([id, count]) => [id, count / peak]))
+}
+
+function updateAgreement(candidate: CutMark | null) {
+  const status = $('cut-agreement')
+  if (!candidate) {
+    setText(
+      status,
+      cutHeat.size ? 'Gold marks other tenders’ cuts.' : 'No cuts yet.',
+    )
+    return
+  }
+  const count = daily.cutCounts[candidate.id] ?? 0
+  setText(
+    status,
+    count
+      ? `${plural(count, 'other cut this', 'others cut this')} · +1 matching cut`
+      : '0 others cut this',
+  )
 }
 
 function survivingTips() {
@@ -172,8 +228,7 @@ function survivingTips() {
 }
 
 function instruction(text: string) {
-  if ($('instructions').textContent !== text)
-    $('instructions').textContent = text
+  setText($('instructions'), text)
 }
 
 function updatePlay() {
@@ -182,6 +237,7 @@ function updatePlay() {
     $('tools').hidden = true
     $('clear').hidden = true
     $('fit').hidden = true
+    $('cut-agreement').hidden = true
     canvas.tabIndex = -1
     canvas.setAttribute('role', 'img')
     canvas.ariaLabel = 'The community bonsai'
@@ -237,18 +293,25 @@ function updatePlay() {
   if (wiring) {
     instruction(
       wire?.angle
-        ? 'Drag again to adjust the copper wire.'
-        : 'Drag a marked tip to bend it.',
+        ? 'Drag again to adjust where the tip grows tomorrow.'
+        : 'Drag a marked tip to guide where it grows tomorrow.',
     )
   } else {
-    instruction('')
+    instruction('Matching cuts help a branch fall tonight.')
   }
 
   $('action').disabled = !cut || submitting
   buttonLabel($('action'), reviewingWire ? 'Save cut' : 'Confirm cut')
   updateFit(
-    fitness(applyAction(daily.tree, candidate?.id, previewWire), daily.brief),
+    candidate
+      ? assessFit(
+          applyAction(daily.tree, candidate.id, previewWire),
+          daily.brief,
+        )
+      : baseFit,
+    Boolean(candidate),
   )
+  updateAgreement(candidate)
 
   if (!replaying) {
     painter.show({
@@ -257,6 +320,7 @@ function updatePlay() {
         : daily.tree,
       brief: daily.brief,
       ghost: removed,
+      cutHeat: wiring ? undefined : cutHeat,
       mark: wiring ? null : candidate,
       wireId: previewWire?.branchId,
       tips,
@@ -602,7 +666,7 @@ function tick() {
   }
   if (!seconds && daily.open) {
     daily.open = false
-    if (result) void refreshResult()
+    if (result) void refreshTending()
     else if (!submitting) {
       cancelDrag()
       updatePlay()
@@ -679,14 +743,25 @@ function showResult(data: Result, focus = false) {
   if (moveFocus) $('result-title').focus({preventScroll: true})
 }
 
-async function refreshResult() {
-  if (!result || refreshing || document.hidden) return
+async function refreshTending() {
+  if ((!result && (!canTend() || submitting)) || refreshing || document.hidden)
+    return
   refreshing = true
   try {
-    const {result: updated} = await getToday()
-    if (updated) updateResult(updated)
+    const updated = await getToday()
+    if (result) {
+      if (updated.result) updateResult(updated.result)
+    } else if (updated.result && !submitting) {
+      cancelDrag()
+      showResult(updated.result)
+    } else if (canTend() && !submitting) {
+      daily.cutCounts = updated.cutCounts
+      updateCutHeat()
+      setText($('tenders'), `${plural(updated.tenders, 'tender')} cut`)
+      updatePlay()
+    }
   } catch {
-    // Keep the last community forecast visible during a network interruption.
+    // Keep the last vote counts or forecast during a network interruption.
   } finally {
     refreshing = false
   }
@@ -832,9 +907,11 @@ async function openGarden() {
   if (daily.result) {
     showResult(daily.result)
   } else {
+    showGrowthHistory(daily.date, daily.tree, daily.yesterday)
     winter = daily.date.slice(5, 7) === '12'
     branches = geometry(daily.tree)
-    baseFit = fitness(daily.tree, daily.brief)
+    baseFit = assessFit(daily.tree, daily.brief)
+    updateCutHeat()
     if (canTend() && daily.firstVisit && context?.userId && branches.length) {
       coach = setupHints(
         daily,
@@ -849,8 +926,11 @@ async function openGarden() {
     }
     $('brief-title').textContent = daily.brief.title
     $('brief-description').textContent = daily.brief.description
-    $('fit').style.setProperty('--base', `${Math.round(baseFit)}%`)
+    $('fit-label').textContent = fitLabels[daily.brief.kind]
+    $('fit-weight').hidden = daily.brief.kind !== 'balance'
+    $('fit').style.setProperty('--base', `${Math.round(baseFit.fit)}%`)
     $('fit').hidden = !canTend() || !branches.length
+    $('cut-agreement').hidden = $('fit').hidden
     updatePlay()
     $('replay-again').hidden = !daily.yesterday || motion.matches
     replayOvernight()
@@ -858,12 +938,12 @@ async function openGarden() {
   }
   window.setInterval(tick, 1000)
   window.setInterval(() => {
-    if (daily.open) void refreshResult()
+    if (daily.open) void refreshTending()
   }, 30_000)
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) coach?.sync()
     tick()
-    void refreshResult()
+    void refreshTending()
   })
 }
 

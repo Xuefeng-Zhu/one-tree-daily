@@ -90,21 +90,49 @@
       <section id="garden" aria-label="Tend the tree">
         <p id="hint-status" class="visually-hidden" role="status"></p>
         <div class="brief">
-          <div class="brief-top">
-            <div class="brief-labels">
-              <p class="eyebrow">Today’s brief</p>
-              <span class="weather-chip" id="weather" hidden></span>
-            </div>
-            <div class="fit" id="fit" hidden>
-              <label for="fitness">Brief fit <b id="fit-value"></b></label>
-              <meter id="fitness" min="0" max="100" value="0"></meter>
-              <span class="fit-track" aria-hidden="true"
-                ><span></span><i></i></span
-              >
-            </div>
+          <div class="shared-goal">
+            <p>
+              Everyone's cuts are pooled. At midnight UTC the cuts the most
+              people agree on fall, and tomorrow's tree grows from what's left.
+            </p>
+            <figure class="growth-history" id="growth-history" hidden>
+              <div id="history-before">
+                <canvas
+                  id="yesterday-tree"
+                  role="img"
+                  aria-label="Yesterday's tree, with fallen branches faded"
+                ></canvas>
+                <span>Yesterday</span>
+              </div>
+              <span id="history-arrow" aria-hidden="true">→</span>
+              <div>
+                <canvas
+                  id="today-tree"
+                  role="img"
+                  aria-label="Today's tree after overnight growth"
+                ></canvas>
+                <span>Today</span>
+              </div>
+            </figure>
+          </div>
+          <div class="brief-labels">
+            <p class="eyebrow">Today’s brief</p>
+            <span class="weather-chip" id="weather" hidden></span>
           </div>
           <h2 id="brief-title">Opening the garden…</h2>
           <p id="brief-description"></p>
+          <div class="fit" id="fit" hidden>
+            <div class="fit-top">
+              <label id="fit-label" for="fitness">Brief match</label>
+              <meter id="fitness" min="0" max="100" value="0"></meter>
+              <p id="fit-value" role="status"></p>
+            </div>
+            <span class="fit-track" aria-hidden="true"
+              ><span></span><i></i></span
+            >
+            <p id="fit-weight" hidden></p>
+          </div>
+          <p class="cut-agreement" id="cut-agreement" role="status" hidden></p>
         </div>
 
         <figure class="specimen">
@@ -118,7 +146,10 @@
             ></canvas>
             <div class="scene-corners" aria-hidden="true"></div>
             <div class="coach coach-tree" id="hint-prune" hidden>
-              <p id="hint-prune-text">Tap a branch to preview your cut</p>
+              <p id="hint-prune-text">
+                Pick a cut that fits today’s brief and helps shape tomorrow’s
+                tree.
+              </p>
               <button
                 type="button"
                 class="icon-button"
@@ -155,7 +186,9 @@
             </button>
           </fieldset>
           <div class="coach coach-wire" id="hint-wire" hidden>
-            <p id="hint-wire-text">Optional: wire one tip to bend it</p>
+            <p id="hint-wire-text">
+              Optional: wire one tip to guide its growth tomorrow.
+            </p>
             <button
               type="button"
               class="icon-button"
@@ -167,7 +200,7 @@
           <p id="instructions" class="instructions" aria-live="polite"></p>
           <div class="coach coach-confirm" id="hint-confirm" hidden>
             <p id="hint-confirm-text">
-              Confirm to cut. Branches with enough support fall at midnight
+              Confirm to add your cut to tonight’s tally.
             </p>
             <button
               type="button"
@@ -204,7 +237,7 @@
             </div>
             <div>
               <strong id="result-fit"></strong><span class="score-max">%</span>
-              <small>Brief fit</small>
+              <small>Brief match</small>
             </div>
             <div>
               <strong id="agreement"></strong

@@ -13,11 +13,11 @@ import {createPainter} from './art.ts'
 const steps = [
   {
     title: 'Pick one branch to cut',
-    text: 'Look for a cut that improves the brief. Tap a branch or use the arrow keys to preview it.',
+    text: 'Preview a cut that fits today’s brief and helps shape tomorrow’s tree.',
   },
   {
     title: 'Wire one tip to bend it (optional)',
-    text: 'Switch to Wire and drag a surviving tip. On a keyboard, pick a tip with the arrows and bend it with [ or ].',
+    text: 'Wire a surviving tip to guide where it grows tomorrow. Drag a tip, or pick one with the arrow keys and bend it with [ or ].',
   },
   {
     title: 'See what falls overnight',

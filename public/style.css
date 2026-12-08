@@ -195,11 +195,34 @@ h1 i {
   gap: clamp(8px, 1.6vh, 13px);
   min-width: 0;
 }
-.brief-top {
+.shared-goal {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+}
+.growth-history {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  text-align: center;
+}
+.growth-history canvas {
+  display: block;
+  width: clamp(47px, 14vw, 61px);
+  height: 43px;
+  margin: 0 auto 2px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: #eee6d0;
 }
 .brief-labels {
   display: flex;
@@ -240,24 +263,39 @@ h1 i {
   font-size: 12px;
 }
 .fit {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: -1px;
+  display: grid;
+  gap: 3px;
+  margin-top: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: #fbf7ec91;
   color: var(--muted);
   font-size: 11px;
-  white-space: nowrap;
 }
-.fit b {
-  display: inline-block;
-  min-width: 4ch;
+.fit-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 8px;
+}
+#fit-label,
+#fit-value {
   color: var(--ink);
-  text-align: right;
+  font-weight: 700;
+}
+#fit-value,
+#fit-weight {
   font-variant-numeric: tabular-nums;
+}
+.fit.is-higher #fit-value {
+  color: var(--green);
+}
+.fit.is-lower #fit-value {
+  color: var(--clay);
 }
 .fit-track {
   position: relative;
-  width: clamp(40px, 14vw, 62px);
   height: 6px;
   border-radius: 3px;
   background: #ded5bf;
@@ -267,10 +305,13 @@ h1 i {
   width: var(--fit, 0%);
   height: 100%;
   border-radius: inherit;
-  background: #547354;
+  background: #687864;
   transition:
     width 220ms cubic-bezier(0.22, 1, 0.36, 1),
     background 160ms;
+}
+.fit.is-higher .fit-track span {
+  background: #39734a;
 }
 .fit.is-lower .fit-track span {
   background: #a8563a;
@@ -283,6 +324,13 @@ h1 i {
   width: 2px;
   border-radius: 1px;
   background: #304433;
+}
+
+.cut-agreement {
+  margin-top: 4px;
+  color: #684b24;
+  font-size: 12px;
+  font-weight: 650;
 }
 
 .specimen {

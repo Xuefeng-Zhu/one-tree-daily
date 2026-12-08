@@ -3,6 +3,7 @@ import {dayStart} from '../shared/api.ts'
 import {weatherForDate} from '../shared/tree.ts'
 import {createPainter} from './art.ts'
 import {getPreview} from './fetch.ts'
+import {setupGrowthHistory} from './growth-history.ts'
 import {showWeather} from './weather.ts'
 
 function element<T extends HTMLElement>(id: string): T {
@@ -21,6 +22,7 @@ const note = element('splash-note')
 const art = createPainter(element<HTMLCanvasElement>('splash-tree'), {
   miniature: true,
 })
+const showGrowthHistory = setupGrowthHistory()
 const dateFormat = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
@@ -42,6 +44,7 @@ async function refresh() {
     const weather = weatherForDate(preview.date)
     showWeather(element('splash-weather'), weather)
     const {tenders, lastNight} = preview
+    showGrowthHistory(preview.date, preview.tree, lastNight)
     community.textContent = `${tenders} ${tenders === 1 ? 'tender' : 'tenders'} cut`
     community.hidden = false
     streak.textContent = `${preview.streak}-day streak`

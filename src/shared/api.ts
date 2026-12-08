@@ -24,8 +24,8 @@ export type OvernightMove = {
     | {fell: false; percent: number; threshold: number}
   wire?: 'bent' | 'other-way' | 'unchanged' | 'fell'
 }
-export type Overnight = GrowthDiff & {
-  tree: Tree
+export type GrowthHistory = GrowthDiff & {tree: Tree}
+export type Overnight = GrowthHistory & {
   cutters: Record<string, string[]>
   mine?: OvernightMove
 }
@@ -47,7 +47,7 @@ export type Preview = {
   tree: Tree
   briefTitle: string
   tenders: number
-  lastNight: GrowthDiff | null
+  lastNight: GrowthHistory | null
   open: boolean
   signedIn: boolean
   played: boolean
@@ -68,6 +68,7 @@ export type Today = {
   firstVisit: boolean
   seenHints: Hint[]
   tenders: number
+  cutCounts: Record<string, number>
   streak: number
   result: Result | null
 }

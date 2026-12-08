@@ -5,6 +5,7 @@ import {
   DAY_MS,
   dayStart,
   type GrowthDiff,
+  type GrowthHistory,
   type Hint,
   hints,
   type Overnight,
@@ -21,6 +22,7 @@ import {
   applyAction,
   type Brief,
   CUT_PERCENT,
+  countCuts,
   createTree,
   cutPercent,
   cutSupport,
@@ -77,6 +79,12 @@ async function getSnapshot(date: string): Promise<Snapshot | null> {
   return parse(await redis.get(snapshotKey(date)))
 }
 
+async function getHistory(snapshot: Snapshot): Promise<GrowthHistory | null> {
+  if (!snapshot.lastNight) return null
+  const previous = await getSnapshot(shiftDate(snapshot.date, -1))
+  return previous ? {...snapshot.lastNight, tree: previous.tree} : null
+}
+
 async function getVotes(date: string): Promise<[string, Vote][]> {
   const votes = await redis.hGetAll(cutsKey(date))
   return Object.entries(votes).map(([id, raw]) => [id, JSON.parse(raw)])
@@ -110,25 +118,24 @@ async function getOvernight(
   snapshot: Snapshot,
   userId?: string,
 ): Promise<Overnight | null> {
-  const {lastNight, nightVotes} = snapshot
-  if (!lastNight) return null
+  const {nightVotes} = snapshot
+  if (!snapshot.lastNight) return null
   const date = shiftDate(snapshot.date, -1)
-  const [previous, rawSaved, oldVotes] = await Promise.all([
-    getSnapshot(date),
+  const [history, rawSaved, oldVotes] = await Promise.all([
+    getHistory(snapshot),
     userId ? redis.get(savedKey(date, userId)) : undefined,
     nightVotes ? null : getVotes(date),
   ])
-  if (!previous) return null
+  if (!history) return null
   const summary =
     nightVotes ??
     summarizeNight(
-      previous.tree,
+      history.tree,
       oldVotes?.map(([, vote]) => vote) ?? [],
-      lastNight.removed,
+      history.removed,
     )
   const overnight: Overnight = {
-    ...lastNight,
-    tree: previous.tree,
+    ...history,
     cutters: summary.cutters,
   }
   const saved = parse<SavedCut>(rawSaved)
@@ -137,12 +144,12 @@ async function getOvernight(
   const {cutId, wire} = saved.action
   const supporting = summary.support[cutId] ?? 1
   const mine: OvernightMove = {
-    cut: lastNight.removed.includes(cutId)
+    cut: history.removed.includes(cutId)
       ? {fell: true, others: supporting - 1}
       : {
           fell: false,
           percent: Math.floor(
-            (100 * supporting) / Math.max(1, lastNight.tenders),
+            (100 * supporting) / Math.max(1, history.tenders),
           ),
           threshold: nightVotes
             ? cutPercent(weatherForDate(date))
@@ -150,7 +157,7 @@ async function getOvernight(
         },
   }
   if (wire) {
-    const before = previous.tree.branches.find(
+    const before = history.tree.branches.find(
       branch => branch.id === wire.branchId,
     )
     const after = snapshot.tree.branches.find(
@@ -283,12 +290,13 @@ export async function getPreview(
     userId ? redis.get(streakKey(userId)) : undefined,
   ])
   if (!snapshot) return null
+  const lastNight = await getHistory(snapshot)
   const streak = parse<Streak>(rawStreak)
   return {
     date,
     tree: snapshot.tree,
     briefTitle: snapshot.brief.title,
-    lastNight: snapshot.lastNight,
+    lastNight,
     tenders,
     open: isOpen(date),
     signedIn: Boolean(userId),
@@ -369,9 +377,10 @@ export async function getToday(
   const {tree, brief} = snapshot
   const saved = parse<SavedCut>(rawSaved)
   const streak = parse<Streak>(rawStreak)
-  const [yesterday, tenders, result, seen] = await Promise.all([
+  const open = isOpen(date)
+  const [yesterday, activity, result, seen] = await Promise.all([
     getOvernight(snapshot, userId),
-    redis.hLen(cutsKey(date)),
+    open && userId && !saved ? getVotes(date) : redis.hLen(cutsKey(date)),
     userId && saved ? getResult(snapshot, userId, saved) : null,
     userId ? redis.hGetAll(hintKey(userId)) : null,
   ])
@@ -381,11 +390,18 @@ export async function getToday(
     brief,
     yesterday,
     closesAt: closeTime(date),
-    open: isOpen(date),
+    open,
     signedIn: Boolean(userId),
     firstVisit: !streak,
     seenHints: hints.filter(hint => seen?.[hint] === '1'),
-    tenders,
+    tenders: typeof activity === 'number' ? activity : activity.length,
+    cutCounts: Object.fromEntries(
+      countCuts(
+        typeof activity === 'number'
+          ? []
+          : activity.filter(([id]) => id !== userId).map(([, vote]) => vote),
+      ),
+    ),
     streak:
       saved?.streak ??
       (streak?.date === shiftDate(date, -1) ? streak.count : 0),

@@ -21,6 +21,7 @@ type BranchStyle = {
   falling?: Set<string>
   alpha?: (id: string) => number
   ghost?: Set<string>
+  cutHeat?: ReadonlyMap<string, number>
   wireId?: string
   tips?: Set<string> | null
   mark?: CutMark | null
@@ -554,6 +555,13 @@ function paintBranches(
     ctx.globalAlpha = branch.alpha * (view.ghost?.has(branch.id) ? 0.28 : 1)
     const width = [0, 7.1, 4.0, 2.15][branch.depth] ?? 2.15
     const stroke = `M${branch.x0} ${branch.y0} Q${branch.cx} ${branch.cy} ${branch.x} ${branch.y}`
+    const heat = view.cutHeat?.get(branch.id)
+    if (heat) {
+      ctx.save()
+      ctx.globalAlpha *= 0.42 + heat * 0.48
+      paintPath(ctx, stroke, '#dca544', width + 3 + heat * 5)
+      ctx.restore()
+    }
     paintPath(ctx, stroke, '#494936', width)
     ctx.save()
     ctx.translate(0, -width * 0.17)

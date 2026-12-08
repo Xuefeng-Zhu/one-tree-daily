@@ -29,6 +29,31 @@
           aria-label="The community bonsai"
         ></canvas>
       </figure>
+      <div class="shared-goal">
+        <p>
+          Everyone's cuts are pooled. At midnight UTC the cuts the most people
+          agree on fall, and tomorrow's tree grows from what's left.
+        </p>
+        <figure class="growth-history" id="growth-history" hidden>
+          <div id="history-before">
+            <canvas
+              id="yesterday-tree"
+              role="img"
+              aria-label="Yesterday's tree, with fallen branches faded"
+            ></canvas>
+            <span>Yesterday</span>
+          </div>
+          <span id="history-arrow" aria-hidden="true">→</span>
+          <div>
+            <canvas
+              id="today-tree"
+              role="img"
+              aria-label="Today's tree after overnight growth"
+            ></canvas>
+            <span>Today</span>
+          </div>
+        </figure>
+      </div>
       <button
         class="primary splash-button"
         id="start-btn"

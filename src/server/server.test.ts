@@ -275,6 +275,19 @@ test('install plants one tree and guests can watch', async () => {
   assert.equal((await cut({cutId: 'root-0'}, {user: 'Guest'})).status, 401)
 })
 
+test('cut previews count only exact branch picks by other tenders', async () => {
+  await install()
+  assert.deepEqual((await today()).cutCounts, {})
+  assert.equal((await cut({cutId: 'root-0'})).status, 200)
+  assert.equal((await cut({cutId: 'root-0'}, {user: 'Bob'})).status, 200)
+  assert.equal((await cut({cutId: 'root-0-0'}, {user: 'Cara'})).status, 200)
+
+  const view = await today({user: 'Dev'})
+  assert.equal(view.tenders, 3)
+  assert.deepEqual(view.cutCounts, {'root-0': 2, 'root-0-0': 1})
+  assert.deepEqual((await today()).cutCounts, {})
+})
+
 test('only a real branch and a surviving wire tip are accepted, and scores come from the server', async () => {
   await install()
   const {tree, brief} = await today()
@@ -370,6 +383,16 @@ test('midnight applies real votes and wire once, while past posts keep their own
     buds: forecast.community.buds,
     cutters: {'root-0': ['Alice']},
     mine: {cut: {fell: true, others: 0}, wire: 'bent'},
+  })
+  const preview: Preview = await (
+    await request(Endpoint.Preview, {post: 't3_tree2', user: 'Guest'})
+  ).json()
+  assert.deepEqual(preview.tree, view.tree)
+  assert.deepEqual(preview.lastNight, {
+    tenders: 1,
+    tree: original.tree,
+    removed: forecast.community.removed,
+    buds: forecast.community.buds,
   })
   assert.equal(
     view.tree.branches.find(branch => branch.id === tip.id)?.bend,

@@ -274,7 +274,7 @@ const briefs = {
   },
 }
 
-export function fitness(tree: Tree, brief: Goal) {
+export function assessFit(tree: Tree, brief: Goal) {
   const tips = geometry(tree).filter(branch => branch.tip)
   let penalty = 0
   let weight = 0
@@ -298,7 +298,11 @@ export function fitness(tree: Tree, brief: Goal) {
   }
   if (brief.kind === 'balance') penalty = Math.abs(left - right)
   const canopyCost = Math.max(0, 10 - weight) * 0.16 + 1.5 / (1 + weight)
-  return 100 / (1 + (penalty + canopyCost) / 9)
+  return {fit: 100 / (1 + (penalty + canopyCost) / 9), left, right}
+}
+
+export function fitness(tree: Tree, brief: Goal) {
+  return assessFit(tree, brief).fit
 }
 
 export function rankedCuts(tree: Tree, brief: Goal) {
@@ -426,9 +430,14 @@ function median(values: number[]) {
   return sorted.length % 2 ? upper : ((sorted[middle - 1] ?? upper) + upper) / 2
 }
 
-export function cutSupport(tree: Tree, votes: Action[]) {
+export function countCuts(votes: Action[]) {
   const direct = new Map<string, number>()
   for (const {cutId} of votes) direct.set(cutId, (direct.get(cutId) ?? 0) + 1)
+  return direct
+}
+
+export function cutSupport(tree: Tree, votes: Action[]) {
+  const direct = countCuts(votes)
   const support = new Map<string, number>()
   for (const {id, parent} of tree.branches) {
     const inherited = parent === null ? 0 : (support.get(parent) ?? 0)
