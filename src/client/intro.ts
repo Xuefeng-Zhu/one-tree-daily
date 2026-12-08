@@ -10,6 +10,8 @@ import {
 } from '../shared/tree.ts'
 import {createPainter} from './art.ts'
 
+export const keyboardHints = matchMedia('(hover: hover) and (pointer: fine)')
+
 const steps = [
   {
     title: 'Pick one branch to cut',
@@ -17,7 +19,8 @@ const steps = [
   },
   {
     title: 'Wire one tip to bend it (optional)',
-    text: 'Wire a surviving tip to guide where it grows tomorrow. Drag a tip, or pick one with the arrow keys and bend it with [ or ].',
+    text: 'Drag a surviving tip to guide where it grows tomorrow.',
+    keyboard: 'Or pick a tip with the arrow keys and bend it with [ or ].',
   },
   {
     title: 'See what falls overnight',
@@ -54,12 +57,19 @@ export function setupIntro({tree, brief, date}: Today, beforeOpen: () => void) {
   let painter: ReturnType<typeof createPainter> | undefined
   let step = 0
 
+  const updateDetails = (current: (typeof steps)[number]) => {
+    details.textContent =
+      keyboardHints.matches && current.keyboard
+        ? `${current.text} ${current.keyboard}`
+        : current.text
+  }
+
   const showStep = () => {
     const current = steps[step]
     if (!current) return
     caption.textContent = `Step ${step + 1} of ${steps.length}`
     heading.textContent = current.title
-    details.textContent = current.text
+    updateDetails(current)
     const last = step === steps.length - 1
     const threshold = `A branch falls with ${cutPercent(weather)}% support.`
     const note = weather ? weatherNotes[weather].note : ''
@@ -122,6 +132,10 @@ export function setupIntro({tree, brief, date}: Today, beforeOpen: () => void) {
 
   launcher.disabled = false
   launcher.addEventListener('click', open)
+  keyboardHints.addEventListener('change', () => {
+    const current = steps[step]
+    if (dialog.open && current) updateDetails(current)
+  })
   skip.addEventListener('click', () => dialog.close())
   next.addEventListener('click', () => {
     if (step === steps.length - 1) dialog.close()

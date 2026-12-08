@@ -8,7 +8,7 @@ One subreddit tends a single bonsai, and today's cuts and wire bends shape the t
 
 ## How to play
 
-1. Open today's Reddit post, sign in, and select **Tend the tree**. Read the day's brief.
+1. Open today's Reddit post and select **Make your cut**. Read the day's brief and sign in to cut.
 2. Tap or drag near a branch to choose your cut. The **Brief fit** meter shows whether it helps you meet the goal.
 3. If you want to bend a surviving tip, select **Wire** and drag a marked tip.
 4. Confirm your cut to see your score, streak, how many others made a similar cut, and a preview of tomorrow's tree based on the votes so far.

@@ -142,7 +142,7 @@
               id="tree"
               role="application"
               tabindex="0"
-              aria-label="Bonsai. Use the arrow keys to preview a cut. In Wire mode, use the arrow keys to pick a tip and brackets to bend it."
+              aria-label="Bonsai. Tap a branch to choose a cut. In Wire mode, drag a marked tip to bend it."
             ></canvas>
             <div class="scene-corners" aria-hidden="true"></div>
             <div class="coach coach-tree" id="hint-prune" hidden>
@@ -274,6 +274,11 @@
             <p class="visually-hidden" id="join-status" role="status"></p>
           </div>
           <footer class="return">
+            <p class="return-next" id="return-next" hidden>
+              Come back after midnight UTC to see which branches fell. That’s
+              <time id="rollover-time"></time>
+              your time.
+            </p>
             <div>
               <span id="countdown-label">Midnight UTC in</span>
               <time id="countdown"></time>

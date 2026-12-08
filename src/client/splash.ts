@@ -50,11 +50,7 @@ async function refresh() {
     streak.textContent = `${preview.streak}-day streak`
     streak.hidden = !preview.signedIn
     note.hidden = true
-    label.textContent = preview.played
-      ? 'See your result'
-      : preview.open && preview.signedIn
-        ? 'Tend the tree'
-        : 'Watch the tree'
+    label.textContent = preview.played ? 'See your result' : 'Make your cut'
     art.show({
       tree: preview.tree,
       weather,

@@ -756,6 +756,10 @@ h1 i {
   color: var(--muted);
   font-size: 11px;
 }
+.return-next {
+  flex-basis: 100%;
+  text-align: center;
+}
 .return time {
   color: var(--ink);
   font-variant-numeric: tabular-nums;

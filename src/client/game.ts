@@ -27,7 +27,7 @@ import {
   submitResult,
 } from './fetch.ts'
 import {setupGrowthHistory} from './growth-history.ts'
-import {setupHints, setupIntro} from './intro.ts'
+import {keyboardHints, setupHints, setupIntro} from './intro.ts'
 import {playSound, soundIsMuted, toggleSound, unlockSound} from './sound.ts'
 import {showWeather} from './weather.ts'
 
@@ -43,6 +43,7 @@ type GardenElements = {
   prune: HTMLButtonElement
   replay: HTMLButtonElement
   'replay-again': HTMLButtonElement
+  'rollover-time': HTMLTimeElement
   share: HTMLButtonElement
   'share-text': HTMLTextAreaElement
   sound: HTMLButtonElement
@@ -74,6 +75,7 @@ const dateFormat = new Intl.DateTimeFormat('en-US', {
   year: 'numeric',
   timeZone: 'UTC',
 })
+const localTimeFormat = new Intl.DateTimeFormat(undefined, {timeStyle: 'short'})
 
 type PruneDrag = {id: number; point: Point; target?: CutMark; radius: number}
 type WireDrag = {
@@ -231,6 +233,15 @@ function instruction(text: string) {
   setText($('instructions'), text)
 }
 
+function updateTreeLabel() {
+  if (!canTend() || !branches.length || result) return
+  canvas.ariaLabel = keyboardHints.matches
+    ? 'Bonsai. Use the arrow keys to choose a cut. In Wire mode, use the arrow keys to pick a tip and brackets to bend it.'
+    : 'Bonsai. Tap a branch to choose a cut. In Wire mode, drag a marked tip to bend it.'
+}
+
+keyboardHints.addEventListener('change', updateTreeLabel)
+
 function updatePlay() {
   if (!canTend() || !branches.length) {
     coach?.show()
@@ -259,7 +270,7 @@ function updatePlay() {
       dormant
         ? 'New buds can grow after midnight UTC.'
         : open
-          ? 'Everyone is welcome to watch the tree grow.'
+          ? 'Log in to make your cut. Tomorrow’s tree opens at midnight UTC.'
           : 'This day’s tending has closed.',
     )
     if (!replaying)
@@ -655,6 +666,7 @@ function tick() {
       seconds % 60,
     ]
     const timer = $('countdown')
+    $('return-next').hidden = !seconds
     timer.hidden = !seconds
     timer.textContent = parts
       .map(value => String(value).padStart(2, '0'))
@@ -738,6 +750,9 @@ function showResult(data: Result, focus = false) {
   $('score').textContent = String(data.score)
   $('result-fit').textContent = String(data.briefFit)
   $('result-streak').textContent = String(data.streak)
+  const rollover = $('rollover-time')
+  rollover.dateTime = new Date(daily.closesAt).toISOString()
+  rollover.textContent = localTimeFormat.format(daily.closesAt)
   updateResult(data)
   tick()
   if (moveFocus) $('result-title').focus({preventScroll: true})
@@ -910,6 +925,7 @@ async function openGarden() {
     showGrowthHistory(daily.date, daily.tree, daily.yesterday)
     winter = daily.date.slice(5, 7) === '12'
     branches = geometry(daily.tree)
+    updateTreeLabel()
     baseFit = assessFit(daily.tree, daily.brief)
     updateCutHeat()
     if (canTend() && daily.firstVisit && context?.userId && branches.length) {
