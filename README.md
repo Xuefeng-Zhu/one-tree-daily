@@ -2,7 +2,9 @@
 
 One subreddit tends a single bonsai, and today's cuts and wire bends shape the tree everyone plays on tomorrow.
 
-[Play on Reddit](https://www.reddit.com/r/one_tree_daily_play/?playtest=one-tree-daily) · [Devpost](https://devpost.com/software/one-tree) · [YouTube trailer](https://youtu.be/Mg598DspRDA)
+**Play:** [r/one_tree_daily_play](https://www.reddit.com/r/one_tree_daily_play/) (a new post opens every day at midnight UTC; open the newest one) · [Demo post](https://www.reddit.com/r/one_tree_daily_play/comments/1yfimxt/one_tree_2_tue_dec_8/)
+
+[App listing](https://developers.reddit.com/apps/one-tree-daily) · [Devpost](https://devpost.com/software/one-tree) · [Trailer](https://youtu.be/Mg598DspRDA)
 
 ## How to play
 
