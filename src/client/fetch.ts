@@ -1,58 +1,33 @@
 import {
   Endpoint,
-  type GetCounterRsp,
-  type IncCounterReq,
-  type IncCounterRsp,
+  type ErrorResponse,
+  type NextResponse,
+  type Preview,
+  type ShareResponse,
+  type SubmitResponse,
+  type Today,
 } from '../shared/api.ts'
+import type {Action} from '../shared/tree.ts'
 
-export async function fetchGetCounter(): Promise<GetCounterRsp | undefined> {
-  let rsp
-  try {
-    rsp = await fetch(Endpoint.GetCounter, {
-      headers: {Accept: 'application/json'},
-    })
-  } catch (err) {
-    const msg = `HTTP error: ${err instanceof Error ? err.message : err}`
-    console.error(msg)
-    return
+async function request<T>(endpoint: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(endpoint, init)
+  if (!response.ok) {
+    const body: ErrorResponse | undefined = await response
+      .json()
+      .catch(() => undefined)
+    throw new Error(body?.error ?? 'The garden is temporarily unavailable.')
   }
-
-  if (!rsp.ok) {
-    const text = await rsp.text().catch(() => '')
-    const err = `HTTP status ${rsp.status}: ${rsp.statusText}; ${text}`
-    console.error(err)
-    return
-  }
-
-  return (await rsp.json()) as GetCounterRsp
+  return response.json()
 }
 
-export async function fetchIncCounter(
-  amount: number,
-): Promise<IncCounterRsp | undefined> {
-  const req: IncCounterReq = {amount}
-  let rsp
-  try {
-    rsp = await fetch(Endpoint.IncCounter, {
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      method: 'POST',
-      body: JSON.stringify(req),
-    })
-  } catch (err) {
-    const msg = `HTTP error: ${err instanceof Error ? err.message : err}`
-    console.error(msg)
-    return
-  }
-
-  if (!rsp.ok) {
-    const text = await rsp.text().catch(() => '')
-    const err = `HTTP status ${rsp.status}: ${rsp.statusText}; ${text}`
-    console.error(err)
-    return
-  }
-
-  return (await rsp.json()) as IncCounterRsp
-}
+export const getPreview = () => request<Preview>(Endpoint.Preview)
+export const getToday = () => request<Today>(Endpoint.Today)
+export const getNext = () => request<NextResponse>(Endpoint.Next)
+export const postResult = () =>
+  request<ShareResponse>(Endpoint.Share, {method: 'POST'})
+export const submitResult = (action: Action) =>
+  request<SubmitResponse>(Endpoint.Result, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(action),
+  })

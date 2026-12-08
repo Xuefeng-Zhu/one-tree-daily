@@ -1,13 +1,22 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "<% name %>",
+  "name": "APPNAME_TBD",
   "post": {
     "entrypoints": {
       "default": {
-        "entry": "splash.html"
+        "entry": "splash.html",
+        "height": "regular",
+        "styles": {
+          "backgroundColor": "#f6f0e3ff",
+          "backgroundColorDark": "#f6f0e3ff"
+        }
       },
       "game": {
-        "entry": "game.html"
+        "entry": "game.html",
+        "styles": {
+          "backgroundColor": "#dce0d3ff",
+          "backgroundColorDark": "#dce0d3ff"
+        }
       }
     }
   },
@@ -15,10 +24,11 @@
   "menu": {
     "items": [
       {
-        "label": "[<% name %>] New Post",
-        "description": "Create a new <% name %> post.",
+        "label": "Open today’s One Tree",
+        "description": "Create today’s One Tree post or open the existing post.",
         "location": "subreddit",
-        "endpoint": "/internal/on/menu/new-post"
+        "endpoint": "/internal/on/menu/new-post",
+        "forUserType": "moderator"
       }
     ]
   },
@@ -27,5 +37,21 @@
   },
   "scripts": {
     "dev": "npm run watch"
+  },
+  "permissions": {
+    "redis": true,
+    "reddit": {
+      "enable": true,
+      "scope": "moderator",
+      "asUser": ["SUBMIT_COMMENT"]
+    }
+  },
+  "scheduler": {
+    "tasks": {
+      "daily-tree": {
+        "endpoint": "/internal/scheduler/daily-tree",
+        "cron": "0 0 * * *"
+      }
+    }
   }
 }

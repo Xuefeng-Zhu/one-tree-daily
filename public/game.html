@@ -4,34 +4,210 @@
     <meta charset="utf-8">
     <meta
       name="viewport"
-      content="width=device-width, maximum-scale=1, minimum-scale=1, user-scalable=no"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
     >
-    <title>Game</title>
-    <link rel="modulepreload" href="game.js">
-    <style>
-    body {
-      margin: 0;
-      width: 100dvw;
-      height: 100dvh;
-      overflow: hidden;
-      display: grid;
-      place-items: center;
-    }
-    main {
-      display: grid;
-      gap: 1rem;
-      justify-items: center;
-    }
-    </style>
+    <meta name="theme-color" content="#f6f0e3">
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="style.css">
+    <title>One Tree</title>
   </head>
   <body>
-    <main>
-      <div class="counter">
-        <button id="dec-btn" type="button">-</button>
-        <output id="counter">0</output>
-        <button id="inc-btn" type="button">+</button>
-      </div>
+    <main class="journal">
+      <header class="masthead">
+        <div class="nameplate">
+          <h1>One <i>Tree</i></h1>
+          <button
+            type="button"
+            class="sound"
+            id="sound"
+            aria-label="Mute sound"
+            aria-pressed="false"
+          >
+            <svg
+              aria-hidden="true"
+              width="17"
+              height="17"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M3 8h3l4-3.5v11L6 12H3z" />
+              <path
+                class="sound-waves"
+                d="M13 7a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"
+              />
+              <path class="sound-off" d="m13 8 4 4m0-4-4 4" />
+            </svg>
+            Sound
+          </button>
+        </div>
+        <div class="dateline">
+          <time id="date"></time>
+          <span id="streak"></span>
+        </div>
+      </header>
+
+      <section id="garden" aria-label="Tend the tree">
+        <div class="brief">
+          <div class="brief-top">
+            <p class="eyebrow">Today’s brief</p>
+            <div class="fit" id="fit" hidden>
+              <label for="fitness">Brief fit <b id="fit-value"></b></label>
+              <meter id="fitness" min="0" max="100" value="0"></meter>
+              <span class="fit-track" aria-hidden="true"
+                ><span></span><i></i></span
+              >
+            </div>
+          </div>
+          <h2 id="brief-title">Opening the garden…</h2>
+          <p id="brief-description"></p>
+        </div>
+
+        <figure class="specimen">
+          <div class="scene">
+            <!-- biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: The canvas receives keyboard commands as an application. -->
+            <canvas
+              id="tree"
+              role="application"
+              tabindex="0"
+              aria-label="Bonsai. Use the arrow keys to preview a cut. In Wire mode, use the arrow keys to pick a tip and brackets to bend it."
+            ></canvas>
+            <div class="scene-corners" aria-hidden="true"></div>
+            <span class="scene-label eyebrow" id="scene-label" hidden
+              >Last night</span
+            >
+            <button type="button" id="replay" class="replay" hidden>
+              Skip <span id="replay-arrow" aria-hidden="true">→</span>
+            </button>
+          </div>
+          <figcaption class="specimen-caption" id="yesterday">
+            <div><span id="tenders"></span><span id="overnight"></span></div>
+            <button
+              type="button"
+              id="replay-again"
+              class="icon-button"
+              aria-label="Replay overnight growth"
+              title="Replay overnight growth"
+              hidden
+            >
+              ↺
+            </button>
+          </figcaption>
+        </figure>
+
+        <div class="controls">
+          <fieldset id="tools" class="tool-strip">
+            <legend class="visually-hidden">Tending tools</legend>
+            <button class="tool" id="prune" type="button" aria-pressed="true">
+              <span class="tool-icon" aria-hidden="true">✂</span>
+              Prune
+            </button>
+            <button
+              class="tool"
+              id="wire"
+              type="button"
+              aria-pressed="false"
+              disabled
+            >
+              <span class="tool-icon coil-icon" aria-hidden="true">∿</span>
+              Wire
+            </button>
+            <button type="button" id="clear" class="tool clear" hidden>
+              Clear
+            </button>
+          </fieldset>
+          <p id="instructions" class="instructions" aria-live="polite">
+            Tap a branch to preview your cut.
+          </p>
+          <button class="primary" id="action" type="button" disabled>
+            Confirm cut <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </section>
+
+      <section id="finished" class="finished" aria-label="Your result" hidden>
+        <article class="result">
+          <header class="result-header">
+            <div>
+              <p class="eyebrow">Today’s tending</p>
+              <h2 id="result-title" tabindex="-1">Cut recorded</h2>
+              <p id="result-brief"></p>
+            </div>
+            <span class="seal" aria-hidden="true"
+              ><span class="seal-sprig"></span></span
+            >
+          </header>
+          <div class="result-metrics">
+            <div>
+              <strong id="score"></strong><span class="score-max"> / 100</span
+              ><small>Brief score</small>
+            </div>
+            <div>
+              <strong id="result-streak"></strong><small>Day streak</small>
+            </div>
+            <div>
+              <strong id="agreement"></strong
+              ><span class="score-max" id="agreement-unit">%</span
+              ><small>Agreement</small>
+            </div>
+          </div>
+          <div class="community">
+            <p id="echo"></p>
+            <div class="people">
+              <div id="avatars" class="avatars" aria-hidden="true"></div>
+              <ul id="names" class="names" aria-label="Other tenders"></ul>
+            </div>
+          </div>
+          <div class="tomorrow">
+            <div class="preview-frame">
+              <canvas
+                id="tomorrow-tree"
+                role="img"
+                aria-label="Forecast of the tree after overnight growth"
+              ></canvas>
+            </div>
+            <div class="tomorrow-note">
+              <p class="eyebrow" id="forecast-label">Tomorrow’s tree</p>
+              <p id="prediction"></p>
+              <p id="forecast-detail"></p>
+            </div>
+          </div>
+          <div class="share">
+            <button class="primary" id="share" type="button">
+              Post to comments <span id="share-icon" aria-hidden="true">↗</span>
+            </button>
+            <small class="share-note" id="share-status" role="status"
+              >Share your score and streak under your Reddit username.</small
+            >
+          </div>
+          <footer class="return">
+            <div>
+              <span id="countdown-label">Next UTC day in</span>
+              <time id="countdown"></time>
+            </div>
+            <a id="next-date" href="/" hidden>Tend today’s tree →</a>
+          </footer>
+        </article>
+      </section>
+
+      <dialog
+        id="manual-share"
+        class="manual-share"
+        aria-labelledby="share-heading"
+      >
+        <form method="dialog">
+          <h2 id="share-heading">Share your tending</h2>
+          <label for="share-text"
+            >Copy this into the daily post’s pinned score thread.</label
+          >
+          <textarea id="share-text" rows="3" readonly></textarea>
+          <button class="primary" type="submit">Done</button>
+        </form>
+      </dialog>
     </main>
-    <script src="game.js" type="module"></script>
+    <script type="module" src="game.js"></script>
   </body>
 </html>
