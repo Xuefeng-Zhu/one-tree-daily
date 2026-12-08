@@ -1,6 +1,14 @@
 export const WIDTH = 360
 export const HEIGHT = 318
 export const CUT_PERCENT = 34
+const FROST_CUT_PERCENT = 25
+export const WEATHER_START = '2026-12-08'
+
+const weatherKinds = ['wind', 'frost', 'bloom', 'rain', 'calm'] as const
+export type Weather =
+  | Exclude<(typeof weatherKinds)[number], 'wind'>
+  | 'wind-left'
+  | 'wind-right'
 
 export type Point = [number, number]
 export type Branch = {
@@ -77,6 +85,42 @@ export function shiftDate(date: string, days: number) {
   const day = new Date(`${date}T00:00:00.000Z`)
   day.setUTCDate(day.getUTCDate() + days)
   return day.toISOString().slice(0, 10)
+}
+
+export function weatherForDate(date: string): Weather | null {
+  if (date < WEATHER_START) return null
+  const day = Date.parse(`${date}T00:00:00Z`) / 86_400_000
+  const draw = (seed: string) => random(`${seed}/weather`)()
+  const sample = draw(date)
+  let kind = weatherKinds[Math.floor(sample * weatherKinds.length)]
+  if (day % 2) {
+    // Even days keep their draw. Odd days exclude both neighbors' draws.
+    const before = Math.floor(draw(shiftDate(date, -1)) * weatherKinds.length)
+    const after = Math.floor(draw(shiftDate(date, 1)) * weatherKinds.length)
+    const choices = weatherKinds.filter(
+      (_, index) => index !== before && index !== after,
+    )
+    kind = choices[Math.floor(sample * choices.length)]
+  }
+  if (kind === 'wind')
+    return random(`${date}/wind`)() < 0.5 ? 'wind-left' : 'wind-right'
+  return kind ?? 'calm'
+}
+
+export const weatherNotes = {
+  'wind-left': {label: 'Wind left', note: 'New buds lean left tonight.'},
+  'wind-right': {label: 'Wind right', note: 'New buds lean right tonight.'},
+  frost: {
+    label: 'Frost',
+    note: `Cuts need ${FROST_CUT_PERCENT}% support. No new buds tonight.`,
+  },
+  bloom: {label: 'Bloom day', note: 'Surviving tips grow farther tonight.'},
+  rain: {label: 'Rain', note: 'Each tip with room gets an extra bud tonight.'},
+  calm: {label: 'Calm', note: ''},
+} satisfies Record<Weather, {label: string; note: string}>
+
+export function cutPercent(weather: Weather | null) {
+  return weather === 'frost' ? FROST_CUT_PERCENT : CUT_PERCENT
 }
 
 function makeBranch(
@@ -272,7 +316,12 @@ export function dailyBrief(tree: Tree, date: string): Brief {
   const tips = geometry(tree).filter(branch => branch.tip)
   const side = rng() < 0.5 ? -1 : 1
   const moonTip = tips[Math.floor(rng() * tips.length)]
-  if (!moonTip) throw new Error('A daily brief needs a living branch.')
+  if (!moonTip)
+    return {
+      kind: 'balance',
+      title: 'Rest day',
+      description: 'The tree has no branches to tend today.',
+    }
   const highest = tips.reduce(
     (top, tip) => (tip.y < top.y ? tip : top),
     moonTip,
@@ -327,12 +376,34 @@ function median(values: number[]) {
   return sorted.length % 2 ? upper : ((sorted[middle - 1] ?? upper) + upper) / 2
 }
 
-export function growOvernight(tree: Tree, votes: Action[], date: string) {
-  const removed = new Set<string>()
+export function cutSupport(tree: Tree, votes: Action[]) {
+  const direct = new Map<string, number>()
+  for (const {cutId} of votes) direct.set(cutId, (direct.get(cutId) ?? 0) + 1)
   const support = new Map<string, number>()
+  for (const {id, parent} of tree.branches) {
+    const inherited = parent === null ? 0 : (support.get(parent) ?? 0)
+    support.set(id, (direct.get(id) ?? 0) + inherited)
+  }
+  return support
+}
+
+function leanWithWind(angle: number, wind: number) {
+  if (!wind) return angle
+  const along = Math.cos(angle)
+  const across = Math.sin(angle)
+  return angle + Math.atan2(-wind * across, 1 + wind * along)
+}
+
+function hasBudRoom(x: number, y: number) {
+  return x >= 29 && x <= 331 && y >= 33 && y <= 219
+}
+
+export function growOvernight(tree: Tree, votes: Action[], date: string) {
+  const weather = weatherForDate(date)
+  const removed: string[] = []
+  const support = cutSupport(tree, votes)
   const wireVotes = new Map<string, number[]>()
   for (const vote of votes) {
-    support.set(vote.cutId, (support.get(vote.cutId) ?? 0) + 1)
     if (vote.wire) {
       const {branchId, angle} = vote.wire
       const angles = wireVotes.get(branchId)
@@ -340,16 +411,14 @@ export function growOvernight(tree: Tree, votes: Action[], date: string) {
       else wireVotes.set(branchId, [angle])
     }
   }
-  const threshold = Math.max(1, Math.ceil((votes.length * CUT_PERCENT) / 100))
-  const inherited = new Map<string, number>()
+  const threshold = Math.max(
+    1,
+    Math.ceil((votes.length * cutPercent(weather)) / 100),
+  )
   let branches: Branch[] = []
   for (const branch of tree.branches) {
-    const count =
-      (support.get(branch.id) ?? 0) +
-      (branch.parent === null ? 0 : (inherited.get(branch.parent) ?? 0))
-    inherited.set(branch.id, count)
-    if (count >= threshold) {
-      removed.add(branch.id)
+    if ((support.get(branch.id) ?? 0) >= threshold) {
+      removed.push(branch.id)
     } else {
       const bends = wireVotes.get(branch.id)
       const bend = bends
@@ -359,6 +428,11 @@ export function growOvernight(tree: Tree, votes: Action[], date: string) {
     }
   }
 
+  const buds: string[] = []
+  if (weather === 'frost') return {tree: {branches}, removed, buds}
+  const bloom = weather === 'bloom' ? 2 : 0
+  const wind =
+    weather === 'wind-left' ? -0.45 : weather === 'wind-right' ? 0.45 : 0
   const survivors = {branches}
   const rng = random(`${date}/growth`)
   const extended = new Map(
@@ -371,8 +445,8 @@ export function growOvernight(tree: Tree, votes: Action[], date: string) {
           ? Math.max(
               branch.length,
               Math.min(
-                branch.length + 0.7 + rng() * 1.9,
-                branch.depth === 1 ? 48 : 38,
+                branch.length + 0.7 + rng() * 1.9 + bloom,
+                (branch.depth === 1 ? 48 : 38) + bloom,
               ),
             )
           : branch.length
@@ -383,6 +457,8 @@ export function growOvernight(tree: Tree, votes: Action[], date: string) {
     ...branch,
     length: extended.get(branch.id) ?? branch.length,
   }))
+  const rainTips =
+    weather === 'rain' ? geometry({branches}).filter(branch => branch.tip) : []
   const occupied = new Set(branches.map(branch => branch.socket))
   const occupiedFeet = new Set(
     branches
@@ -393,11 +469,10 @@ export function growOvernight(tree: Tree, votes: Action[], date: string) {
     .map((socket, index) => ({...socket, index, order: rng()}))
     .filter(socket => !occupiedFeet.has(socket.index))
     .sort((a, b) => a.order - b.order)
-  const buds: string[] = []
   const vacant = branches.length < 16 ? 3 : 1
   for (const socket of spots.slice(0, vacant)) {
     const id = `${date}-bud-${socket.index}`
-    const angle = socket.angle + (rng() - 0.5) * 0.32
+    const angle = leanWithWind(socket.angle + (rng() - 0.5) * 0.32, wind)
     branches.push(
       makeBranch(id, null, socket.index, 1, angle, 12 + rng() * 9, rng),
     )
@@ -417,6 +492,7 @@ export function growOvernight(tree: Tree, votes: Action[], date: string) {
         (children.get(branch.id) ?? 0) < 2,
     )
     .sort((a, b) => a.order - b.order)
+  const shootAngles = new Map<string, number>()
   for (const parent of newShoots.slice(
     0,
     Math.max(0, Math.min(2, 34 - branches.length)),
@@ -425,11 +501,14 @@ export function growOvernight(tree: Tree, votes: Action[], date: string) {
     const turn =
       (parent.socket % 2 ? 1 : -1) *
       ((children.get(parent.id) ?? 0) ? 0.45 : -0.28)
-    const bend = turn + (rng() - 0.5) * 0.29
+    const turnWithVariation = turn + (rng() - 0.5) * 0.29
+    const bend = wind
+      ? leanWithWind(parent.heading + turnWithVariation, wind) - parent.heading
+      : turnWithVariation
     const length = 8 + rng() * 6
     const x = parent.x + Math.cos(parent.heading + bend) * length
     const y = parent.y + Math.sin(parent.heading + bend) * length
-    if (x < 29 || x > 331 || y < 33 || y > 219) continue
+    if (!hasBudRoom(x, y)) continue
     branches.push(
       makeBranch(
         id,
@@ -442,6 +521,38 @@ export function growOvernight(tree: Tree, votes: Action[], date: string) {
       ),
     )
     buds.push(id)
+    shootAngles.set(parent.id, bend)
   }
-  return {tree: {branches}, removed: [...removed], buds}
+  for (const parent of rainTips) {
+    // Rain shoots turn up and away from a regular shoot at the same tip.
+    const ordinary = shootAngles.get(parent.id)
+    const direction =
+      ordinary !== undefined
+        ? ordinary > 0
+          ? -1
+          : 1
+        : parent.socket % 2
+          ? 1
+          : -1
+    const heading = parent.heading + direction * (0.35 + rng() * 0.18)
+    const angle = Math.atan2(Math.sin(heading) - 0.8, Math.cos(heading))
+    const length = 8 + rng() * 5
+    const x = parent.x + Math.cos(angle) * length
+    const y = parent.y + Math.sin(angle) * length
+    if (!hasBudRoom(x, y)) continue
+    const id = `${date}-rain-${buds.length}`
+    branches.push(
+      makeBranch(
+        id,
+        parent.id,
+        parent.socket,
+        parent.depth + 1,
+        angle - parent.heading,
+        length,
+        rng,
+      ),
+    )
+    buds.push(id)
+  }
+  return {tree: {branches}, removed, buds}
 }

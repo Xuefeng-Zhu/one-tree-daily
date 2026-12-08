@@ -5,6 +5,8 @@ import {
   DAY_MS,
   dayStart,
   type GrowthDiff,
+  type Overnight,
+  type OvernightMove,
   type Preview,
   type Receipt,
   type Result,
@@ -15,7 +17,10 @@ import {
 import {
   type Action,
   type Brief,
+  CUT_PERCENT,
   createTree,
+  cutPercent,
+  cutSupport,
   dailyBrief,
   geometry,
   growOvernight,
@@ -25,18 +30,24 @@ import {
   shiftDate,
   subtree,
   type Tree,
+  weatherForDate,
 } from '../shared/tree.ts'
 
 export type Tender = {id: string; name: string}
 type Vote = Action & {name: string}
 type SavedCut = Receipt & {action: Action}
 type Streak = {date: string; count: number}
+type NightVotes = {
+  support: Record<string, number>
+  cutters: Overnight['cutters']
+}
 export type Snapshot = {
   date: string
   firstDate: string
   tree: Tree
   brief: Brief
   lastNight: GrowthDiff | null
+  nightVotes?: NightVotes
 }
 
 const stateKey = (subredditId: string) => `tree:${subredditId}:state`
@@ -64,6 +75,92 @@ async function getSnapshot(date: string): Promise<Snapshot | null> {
 async function getVotes(date: string): Promise<[string, Vote][]> {
   const votes = await redis.hGetAll(cutsKey(date))
   return Object.entries(votes).map(([id, raw]) => [id, JSON.parse(raw)])
+}
+
+function summarizeNight(
+  tree: Tree,
+  votes: Vote[],
+  removed: string[],
+): NightVotes {
+  const support = cutSupport(tree, votes)
+  const fallen = new Set(removed)
+  const counts = new Map<string, number>()
+  const cutters = new Map<string, string[]>()
+  for (const {cutId, name} of votes) {
+    counts.set(cutId, support.get(cutId) ?? 0)
+    if (!fallen.has(cutId)) continue
+    const names = cutters.get(cutId) ?? []
+    names.push(name)
+    names.sort()
+    if (names.length > 3) names.pop()
+    cutters.set(cutId, names)
+  }
+  return {
+    support: Object.fromEntries(counts),
+    cutters: Object.fromEntries(cutters),
+  }
+}
+
+async function getOvernight(
+  snapshot: Snapshot,
+  userId?: string,
+): Promise<Overnight | null> {
+  const {lastNight, nightVotes} = snapshot
+  if (!lastNight) return null
+  const date = shiftDate(snapshot.date, -1)
+  const [previous, rawSaved, oldVotes] = await Promise.all([
+    getSnapshot(date),
+    userId ? redis.get(savedKey(date, userId)) : undefined,
+    nightVotes ? null : getVotes(date),
+  ])
+  if (!previous) return null
+  const summary =
+    nightVotes ??
+    summarizeNight(
+      previous.tree,
+      oldVotes?.map(([, vote]) => vote) ?? [],
+      lastNight.removed,
+    )
+  const overnight: Overnight = {
+    ...lastNight,
+    tree: previous.tree,
+    cutters: summary.cutters,
+  }
+  const saved = parse<SavedCut>(rawSaved)
+  if (!saved) return overnight
+
+  const {cutId, wire} = saved.action
+  const supporting = summary.support[cutId] ?? 1
+  const mine: OvernightMove = {
+    cut: lastNight.removed.includes(cutId)
+      ? {fell: true, others: supporting - 1}
+      : {
+          fell: false,
+          percent: Math.floor(
+            (100 * supporting) / Math.max(1, lastNight.tenders),
+          ),
+          threshold: nightVotes
+            ? cutPercent(weatherForDate(date))
+            : CUT_PERCENT,
+        },
+  }
+  if (wire) {
+    const before = previous.tree.branches.find(
+      branch => branch.id === wire.branchId,
+    )
+    const after = snapshot.tree.branches.find(
+      branch => branch.id === wire.branchId,
+    )
+    const bend = after && before ? after.bend - before.bend : 0
+    mine.wire = !after
+      ? 'fell'
+      : !bend
+        ? 'unchanged'
+        : bend * wire.angle > 0
+          ? 'bent'
+          : 'other-way'
+  }
+  return {...overnight, mine}
 }
 
 type Transaction = Awaited<ReturnType<typeof redis.watch>>
@@ -127,6 +224,7 @@ export async function advanceTree(
         const firstDate = prior?.firstDate ?? date
         let tree: Tree
         let lastNight: GrowthDiff | null = null
+        let nightVotes: NightVotes | undefined
         if (prior) {
           const votes = (await getVotes(prior.date)).map(([, vote]) => vote)
           const growth = growOvernight(prior.tree, votes, prior.date)
@@ -136,6 +234,7 @@ export async function advanceTree(
             removed: growth.removed,
             buds: growth.buds,
           }
+          nightVotes = summarizeNight(prior.tree, votes, growth.removed)
         } else {
           tree = createTree(`one-tree/${subredditId}/${firstDate}`)
         }
@@ -145,6 +244,7 @@ export async function advanceTree(
           tree,
           brief: dailyBrief(tree, nextDate),
           lastNight,
+          nightVotes,
         }
         const serialized = JSON.stringify(snapshot)
         ready = true
@@ -250,19 +350,19 @@ export async function getToday(
     userId ? redis.get(streakKey(userId)) : undefined,
   ])
   if (!snapshot) return null
-  const {tree, brief, lastNight} = snapshot
-  const [previous, tenders] = await Promise.all([
-    lastNight ? getSnapshot(shiftDate(date, -1)) : null,
-    redis.hLen(cutsKey(date)),
-  ])
+  const {tree, brief} = snapshot
   const saved = parse<SavedCut>(rawSaved)
   const streak = parse<Streak>(rawStreak)
+  const [yesterday, tenders, result] = await Promise.all([
+    getOvernight(snapshot, userId),
+    redis.hLen(cutsKey(date)),
+    userId && saved ? getResult(snapshot, userId, saved) : null,
+  ])
   return {
     date,
     tree,
     brief,
-    yesterday:
-      lastNight && previous ? {...lastNight, tree: previous.tree} : null,
+    yesterday,
     closesAt: closeTime(date),
     open: isOpen(date),
     signedIn: Boolean(userId),
@@ -271,7 +371,7 @@ export async function getToday(
     streak:
       saved?.streak ??
       (streak?.date === shiftDate(date, -1) ? streak.count : 0),
-    result: userId && saved ? await getResult(snapshot, userId, saved) : null,
+    result,
   }
 }
 

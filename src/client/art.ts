@@ -9,6 +9,7 @@ import {
   type Point,
   random,
   type Tree,
+  type Weather,
   WIDTH,
 } from '../shared/tree.ts'
 
@@ -24,12 +25,14 @@ type BranchStyle = {
   tips?: Set<string> | null
   mark?: CutMark | null
   buds?: Set<string> | null
+  flowers?: boolean
 }
 type Scene = BranchStyle & {
   tree: Tree
   brief?: Brief
   winter?: boolean
-  tutorial?: boolean
+  spotlight?: {mark: CutMark; tool: 'prune' | 'wire'}
+  weather?: Weather | null
   yesterday?: Overnight
 }
 type Animation = {
@@ -44,10 +47,11 @@ type Animation = {
       older: PlacedBranch[]
       buds: Set<string>
       previous: Map<string, PlacedBranch>
+      labels: {anchor: Point; text: string}[]
     }
 )
 
-export const REPLAY_MS = 2240
+export const REPLAY_MS = 3000
 export const SNIP_MS = 580
 const foliage = new Map<string, HTMLCanvasElement>()
 const turning = 0.002
@@ -251,6 +255,74 @@ function paintSnow(ctx: CanvasRenderingContext2D) {
     'M130 253 Q137 251 141 255 Q136 256 131 255Z M215 254 Q220 251 226 252 Q225 254 215 254Z',
     '#e5e8da',
   )
+}
+
+const skyMarks = Array.from({length: 15}, (_, i) => {
+  const rng = random(`weather ink/${i}`)
+  return {x: rng() * WIDTH, y: 29 + rng() * 161, size: 3 + rng() * 4}
+})
+
+function movingWeather(weather: Scene['weather']) {
+  return (
+    weather === 'wind-left' || weather === 'wind-right' || weather === 'rain'
+  )
+}
+
+function paintWeather(
+  ctx: CanvasRenderingContext2D,
+  weather: Scene['weather'],
+  seconds: number,
+) {
+  if (weather === 'wind-left' || weather === 'wind-right') {
+    const side = weather === 'wind-right' ? 1 : -1
+    for (const {x, y, size} of skyMarks.slice(0, 9)) {
+      const span = WIDTH + 24
+      const drift =
+        ((((x + side * seconds * (14 + size)) % span) + span) % span) - 12
+      ctx.save()
+      ctx.translate(drift, y + 6 * Math.sin(seconds + x))
+      ctx.rotate(side * (0.26 + 0.4 * Math.sin(seconds * 1.6 + y)))
+      ctx.scale(side, 1)
+      paintPath(
+        ctx,
+        `M0 0 Q${size * 0.6} -4 ${size} -1 Q${size * 0.5} 2 0 0Z`,
+        '#76794e9e',
+      )
+      paintPath(ctx, 'M-9 1 Q-5 -1 -2 0', '#95855e65', 0.65)
+      ctx.restore()
+    }
+  } else if (weather === 'rain') {
+    for (const {x, y, size} of skyMarks) {
+      const drop = 24 + ((y + seconds * (22 + size * 2)) % 190)
+      paintPath(ctx, `M${x} ${drop} l-2 ${size + 2}`, '#59757165', 0.9)
+    }
+  } else if (weather === 'frost') {
+    for (const {x, y} of skyMarks.slice(0, 9))
+      paintPath(ctx, `M${x - 2} ${y} h4 M${x} ${y - 3} v6`, '#768e879c', 0.65)
+  }
+}
+
+function paintFlowers(
+  ctx: CanvasRenderingContext2D,
+  branch: PlacedBranch,
+  size: number,
+) {
+  for (const [i, x] of [-12, 1, 9].entries()) {
+    const y = branch.y - (i === 1 ? 10 : 5) * size
+    const center = branch.x + x * size
+    for (let petal = 0; petal < 5; petal++) {
+      const turn = (petal / 5) * Math.PI * 2 + branch.curve * 6
+      ellipse(
+        ctx,
+        center + Math.cos(turn) * 1.8,
+        y + Math.sin(turn) * 1.8,
+        1.45,
+        1.4,
+        '#d1a094',
+      )
+    }
+    ellipse(ctx, center, y, 1.02, 1.02, '#f8ddb1')
+  }
 }
 
 function leafStamp(id: string) {
@@ -502,6 +574,7 @@ function paintBranches(
       62 * size,
       40 * size,
     )
+    if (view.flowers) paintFlowers(ctx, branch, size)
   }
   ctx.globalAlpha = 1
   const selectedTip = styled.find(branch => branch.id === view.wireId)
@@ -586,35 +659,72 @@ function paintLeaves(
   }
 }
 
-function paintHint(
+function paintSpotlight(
   ctx: CanvasRenderingContext2D,
-  branch: PlacedBranch | undefined,
-  elapsed: number,
+  branch: PlacedBranch,
+  mark: CutMark,
+  wire: boolean,
 ) {
-  const opacity = Math.min(0.38 + elapsed / 190, (3200 - elapsed) / 400, 1)
-  if (opacity <= 0 || !branch) return
-  const [x, y] = branchPoint(branch, 0.45)
-  const side = branch.x < branch.x0 ? -1 : 1
-  const bob = Math.sin(elapsed / 310) * 2.5
-  const hintX = x + side * (27 + bob)
-  const hintY = y + 26 + bob
+  const [x, y] = branchPoint(branch, mark.t)
+  const side = x < WIDTH / 2 ? 1 : -1
+  const shade = ctx.createRadialGradient(x, y, 17, x, y, 58)
+  shade.addColorStop(0, '#f6f0e300')
+  shade.addColorStop(1, '#f6f0e3b5')
+  ctx.fillStyle = shade
+  ctx.fillRect(-WIDTH / 2, -HEIGHT / 2, WIDTH * 2, HEIGHT * 2)
   ctx.save()
-  ctx.globalAlpha = opacity
-  ctx.setLineDash([2, 3])
-  paintPath(
-    ctx,
-    `M${hintX - side * 4} ${hintY - 6} Q${x + side * 9} ${y + 20} ${x} ${y + 5}`,
-    '#8d422f',
-    1.2,
-  )
-  ctx.setLineDash([])
-  paintScissors(ctx, hintX, hintY, 11)
+  ctx.translate(x, y)
+  ctx.scale(side, 1)
+  const arrow = 'M38 30 Q22 28 10 11 M11 20 L10 11 L19 13'
+  paintPath(ctx, arrow, '#fff6e2', 3.8)
+  paintPath(ctx, arrow, '#8d422f', 1.7)
+  ctx.restore()
+  if (!wire) paintScissors(ctx, x, y, 9)
+}
+
+function paintReplayLabels(
+  ctx: CanvasRenderingContext2D,
+  labels: {anchor: Point; text: string}[],
+  t: number,
+) {
+  ctx.save()
+  ctx.globalAlpha = clamp(Math.min(t * 30, (0.48 - t) * 16), 0, 1)
+  ctx.font = '600 11px system-ui, sans-serif'
+  const spacing = Math.min(19, 185 / Math.max(1, labels.length))
+  let nextY = 46
+  for (const [
+    i,
+    {
+      anchor: [x, y],
+      text,
+    },
+  ] of labels.entries()) {
+    const labelY = Math.max(
+      nextY,
+      Math.min(y + 18, 231 - (labels.length - i - 1) * spacing),
+    )
+    nextY = labelY + spacing
+    const w = Math.min(304, ctx.measureText(text).width) + 10
+    const left = clamp(x - w / 2, 9, WIDTH - w - 9)
+    paintPath(
+      ctx,
+      `M${x} ${y} L${clamp(x, left + 3, left + w - 3)} ${labelY}`,
+      '#947958',
+      0.8,
+    )
+    ctx.fillStyle = '#fbf2dd'
+    ctx.beginPath()
+    ctx.roundRect(left, labelY, w, 16, 3)
+    ctx.fill()
+    ctx.fillStyle = '#573e2b'
+    ctx.fillText(text, left + 5, labelY + 12, w - 10)
+  }
   ctx.restore()
 }
 
 export function createPainter(
   canvas: HTMLCanvasElement,
-  {miniature = false} = {},
+  {miniature = false, animate = true} = {},
 ) {
   const ctx = canvasContext(canvas)
   if (!miniature) {
@@ -633,7 +743,6 @@ export function createPainter(
   let view: Partial<Scene> = {}
   let branches: PlacedBranch[] = []
   let transition: Animation | null = null
-  let hintStart = 0
   let offsetX = 0
   let offsetY = 0
   let scale = 1
@@ -644,8 +753,8 @@ export function createPainter(
   let lastPaint = -100
 
   function paint(now: number) {
-    if (!branches.length || !width || !height) return
-    const still = reducedMotion.matches || miniature
+    if (!view.tree || !width || !height) return
+    const still = reducedMotion.matches || miniature || !animate
     const phase = still ? 0 : now * turning
     const animation = still ? null : transition
     const t = animation
@@ -665,8 +774,13 @@ export function createPainter(
     if (snipping && t < 0.37)
       ctx.translate(Math.sin(t * 60) * 2.2 * (1 - t / 0.37), 0)
     guidePath(ctx, view.brief, false)
+    paintWeather(
+      ctx,
+      view.weather,
+      reducedMotion.matches || !animate ? 0 : now / 1000,
+    )
     ctx.drawImage(vessel, 97, 231, 166, 72)
-    if (view.winter) paintSnow(ctx)
+    if (view.winter || view.weather === 'frost') paintSnow(ctx)
     paintTrunk(ctx)
 
     if (snipping) {
@@ -676,6 +790,7 @@ export function createPainter(
         alpha,
         falling: animation.removed,
         fall: t,
+        flowers: view.weather === 'bloom',
       })
       paintLeaves(ctx, animation.leaves, t)
     } else if (animation?.kind === 'replay' && t < 1) {
@@ -712,19 +827,24 @@ export function createPainter(
         paintBranches(ctx, next, phase, {
           alpha,
           buds: bud > 0.6 ? animation.buds : null,
+          flowers: view.weather === 'bloom',
         })
       }
       paintLeaves(ctx, animation.leaves, clamp((t - 0.08) / 0.59, 0, 1))
+      if (t < 0.48) paintReplayLabels(ctx, animation.labels, t)
     } else {
-      paintBranches(ctx, branches, phase, {...view, still})
+      paintBranches(ctx, branches, phase, {
+        ...view,
+        still,
+        flowers: view.weather === 'bloom',
+      })
     }
     guidePath(ctx, view.brief, true)
-    if (view.tutorial && !still)
-      paintHint(
-        ctx,
-        branches.find(branch => branch.depth === 1),
-        now - hintStart,
-      )
+    if (view.spotlight) {
+      const {mark, tool} = view.spotlight
+      const branch = branches.find(item => item.id === mark.id)
+      if (branch) paintSpotlight(ctx, branch, mark, tool === 'wire')
+    }
   }
 
   function tick(now: number) {
@@ -738,7 +858,11 @@ export function createPainter(
   function syncMotion() {
     if (frame) cancelAnimationFrame(frame)
     frame = 0
-    if (!miniature && !reducedMotion.matches)
+    if (
+      animate &&
+      (!miniature || movingWeather(view.weather)) &&
+      !reducedMotion.matches
+    )
       frame = requestAnimationFrame(tick)
     paint(performance.now())
   }
@@ -766,7 +890,8 @@ export function createPainter(
   return {
     show(next: Scene) {
       if (view.tree !== next.tree) branches = geometry(next.tree)
-      if (next.tutorial && !view.tutorial) hintStart = performance.now()
+      const changedMotion =
+        movingWeather(view.weather) !== movingWeather(next.weather)
       view = next
       transition = null
       if (next.yesterday && !reducedMotion.matches) {
@@ -781,9 +906,22 @@ export function createPainter(
           buds: new Set(next.yesterday.buds),
           previous: new Map(older.map(branch => [branch.id, branch])),
           leaves: makeLeaves(older, removed),
+          labels: older
+            .flatMap(branch => {
+              const names = next.yesterday?.cutters[branch.id]
+              return names?.length
+                ? [
+                    {
+                      anchor: branchPoint(branch, 0.64),
+                      text: names.map(name => `u/${name}`).join(' · '),
+                    },
+                  ]
+                : []
+            })
+            .sort((a, b) => a.anchor[1] - b.anchor[1]),
         }
       }
-      if (!frame) syncMotion()
+      if (!frame || (miniature && changedMotion)) syncMotion()
       else paint(performance.now())
     },
     snip(removed: Set<string>) {

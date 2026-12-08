@@ -1,5 +1,5 @@
 import {canRunAsUser, navigateTo} from '@devvit/web/client'
-import type {GrowthDiff, Result, Today} from '../shared/api.ts'
+import type {GrowthDiff, OvernightMove, Result, Today} from '../shared/api.ts'
 import {
   type Action,
   applyAction,
@@ -11,11 +11,15 @@ import {
   type PlacedBranch,
   type Point,
   subtree,
+  type Weather,
   type Wire,
+  weatherForDate,
 } from '../shared/tree.ts'
 import {type CutMark, createPainter, REPLAY_MS, SNIP_MS} from './art.ts'
 import {getNext, getToday, postResult, submitResult} from './fetch.ts'
+import {setupIntro} from './intro.ts'
 import {playSound, soundIsMuted, toggleSound, unlockSound} from './sound.ts'
+import {showWeather} from './weather.ts'
 
 type GardenElements = {
   action: HTMLButtonElement
@@ -82,8 +86,8 @@ let replayTimer: number | undefined
 let replaying = false
 let submitting = false
 let sharing = false
-let discovered = false
 let winter = false
+let weather: Weather | null = null
 let previewPainter: ReturnType<typeof createPainter> | undefined
 let nextUrl: string | null = null
 let nextCheck = 0
@@ -102,7 +106,25 @@ function growthDescription({removed, buds}: GrowthDiff) {
   if (removed.length)
     changes.push(`${plural(removed.length, 'branch', 'branches')} shed`)
   if (buds.length) changes.push(plural(buds.length, 'new bud'))
-  return changes.join(' · ') || 'Tips had room to grow'
+  return changes.join(' · ') || 'No branches shed or new buds'
+}
+
+function showOvernightMove({cut, wire}: OvernightMove) {
+  $('overnight-move').hidden = false
+  $('overnight-cut').textContent = cut.fell
+    ? cut.others
+      ? `Your cut fell — you and ${plural(cut.others, 'other')} shaped this.`
+      : 'Your cut fell — you shaped this on your own.'
+    : `Your cut held — only ${cut.percent}% agreed (needs ${cut.threshold}%).`
+  $('overnight-wire').hidden = !wire
+  if (wire) {
+    $('overnight-wire').textContent = {
+      bent: 'Your wired tip took the bend.',
+      'other-way': 'Your wired tip bent the other way.',
+      unchanged: 'Your wired tip kept its shape.',
+      fell: 'Your wired tip fell overnight.',
+    }[wire]
+  }
 }
 
 function updateSound() {
@@ -149,7 +171,7 @@ function instruction(text: string) {
 }
 
 function updatePlay() {
-  if (!canTend()) {
+  if (!canTend() || !branches.length) {
     $('tools').hidden = true
     $('fit').hidden = true
     canvas.tabIndex = -1
@@ -157,21 +179,27 @@ function updatePlay() {
     canvas.ariaLabel = 'The community bonsai'
     canvas.classList.add('is-viewing')
     const open = daily.open && Date.now() < daily.closesAt
-    $('action').disabled = !open && !nextUrl
+    const dormant = open && !branches.length
+    $('action').disabled = dormant || (!open && !nextUrl)
     buttonLabel(
       $('action'),
-      open
-        ? 'Log in to play'
-        : nextUrl
-          ? 'Tend today’s tree'
-          : 'Tending closed',
+      dormant
+        ? 'Tree is dormant'
+        : open
+          ? 'Log in to play'
+          : nextUrl
+            ? 'Tend today’s tree'
+            : 'Tending closed',
     )
     instruction(
-      open
-        ? 'Everyone is welcome to watch the tree grow.'
-        : 'This day’s tending has closed.',
+      dormant
+        ? 'New buds can grow after midnight UTC.'
+        : open
+          ? 'Everyone is welcome to watch the tree grow.'
+          : 'This day’s tending has closed.',
     )
-    if (!replaying) painter.show({tree: daily.tree, brief: daily.brief, winter})
+    if (!replaying)
+      painter.show({tree: daily.tree, brief: daily.brief, winter, weather})
     return
   }
   const wiring = mode === 'wire'
@@ -227,7 +255,7 @@ function updatePlay() {
       wireId: previewWire?.branchId,
       tips,
       winter,
-      tutorial: daily.firstVisit && !discovered && !wiring && !candidate,
+      weather,
     })
   }
 }
@@ -252,7 +280,7 @@ function replayOvernight() {
   $('scene-label').hidden = false
   $('replay').hidden = false
   $('replay-again').hidden = true
-  painter.show({tree: daily.tree, yesterday: daily.yesterday, winter})
+  painter.show({tree: daily.tree, yesterday: daily.yesterday, winter, weather})
   replayTimer = window.setTimeout(finishReplay, REPLAY_MS)
 }
 
@@ -339,7 +367,6 @@ function nearestAlong(start: Point, end: Point, radius: number) {
 function selectCut(target: CutMark) {
   cut = target
   hover = null
-  discovered = true
   if (wire && subtree(daily.tree, cut.id).has(wire.branchId)) wire = null
   updatePlay()
 }
@@ -351,7 +378,6 @@ function previewCut(target: CutMark | null | undefined) {
   )
     return
   hover = target
-  if (hover) discovered = true
   updatePlay()
 }
 
@@ -586,8 +612,8 @@ function updateResult(data: Result) {
   $('echo').textContent =
     otherTenders <= 0
       ? open
-        ? 'You’re the first tender today. Thanks for taking care of the tree!'
-        : 'You tended the tree on your own that day. Thanks for taking care of it!'
+        ? 'You’re the first tender today.'
+        : 'You tended the tree on your own that day.'
       : data.echoed
         ? `${data.echoed} of ${plural(otherTenders, 'other tender')} made a similar cut.`
         : `Your cut stood alone among ${plural(otherTenders, 'other tender')}.`
@@ -619,6 +645,7 @@ function updateResult(data: Result) {
     tree: data.community.tomorrow,
     buds: new Set(data.community.buds),
     winter: data.community.tomorrowDate.slice(5, 7) === '12',
+    weather: weatherForDate(data.community.tomorrowDate),
   })
   if (data.shared) markShared()
 }
@@ -652,7 +679,8 @@ async function refreshResult() {
 }
 
 async function confirmCut() {
-  if (!daily || submitting || activePointer) return
+  if (!daily || submitting || activePointer || (daily.open && !branches.length))
+    return
   if (!canTend()) {
     if (nextUrl) navigateTo(nextUrl)
     else if (!daily.signedIn && daily.open && Date.now() < daily.closesAt) {
@@ -748,9 +776,17 @@ $('share').addEventListener('click', event => void shareResult(event))
 
 async function openGarden() {
   daily = await getToday()
+  weather = weatherForDate(daily.date)
+  showWeather($('weather'), weather)
+  showWeather($('result-weather'), weather)
+  const openIntro = setupIntro(daily, () => {
+    cancelDrag()
+    finishReplay()
+  })
   $('date').dateTime = daily.date
   $('date').textContent = dateFormat.format(new Date(`${daily.date}T00:00:00Z`))
   setStreak(daily.streak)
+  if (daily.yesterday?.mine) showOvernightMove(daily.yesterday.mine)
   if (daily.result) {
     showResult(daily.result)
   } else {
@@ -760,7 +796,7 @@ async function openGarden() {
     $('brief-title').textContent = daily.brief.title
     $('brief-description').textContent = daily.brief.description
     $('fit').style.setProperty('--base', `${Math.round(baseFit)}%`)
-    $('fit').hidden = !canTend()
+    $('fit').hidden = !canTend() || !branches.length
     $('tenders').textContent = daily.yesterday
       ? daily.yesterday.tenders === 0
         ? 'The tree grew quietly overnight.'
@@ -772,7 +808,15 @@ async function openGarden() {
         ? 'Be one of the first to tend it.'
         : `${plural(daily.tenders, 'tender')} today`
     updatePlay()
-    replayOvernight()
+    if (
+      !daily.firstVisit ||
+      !openIntro(
+        canTend() && branches.length ? canvas : $('how-to'),
+        replayOvernight,
+      )
+    ) {
+      replayOvernight()
+    }
     tick()
   }
   window.setInterval(tick, 1000)

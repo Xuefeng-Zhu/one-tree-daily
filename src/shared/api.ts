@@ -1,4 +1,4 @@
-import type {Brief, Tree} from './tree.ts'
+import {type Brief, type Tree, weatherForDate, weatherNotes} from './tree.ts'
 
 export const Endpoint = {
   Preview: '/api/preview',
@@ -16,7 +16,17 @@ export const utcDate = () => new Date().toISOString().slice(0, 10)
 export const dayStart = (date: string) => Date.parse(`${date}T00:00:00.000Z`)
 
 export type GrowthDiff = {tenders: number; removed: string[]; buds: string[]}
-export type Overnight = GrowthDiff & {tree: Tree}
+export type OvernightMove = {
+  cut:
+    | {fell: true; others: number}
+    | {fell: false; percent: number; threshold: number}
+  wire?: 'bent' | 'other-way' | 'unchanged' | 'fell'
+}
+export type Overnight = GrowthDiff & {
+  tree: Tree
+  cutters: Record<string, string[]>
+  mine?: OvernightMove
+}
 export type Community = GrowthDiff & {tomorrow: Tree; tomorrowDate: string}
 export type Receipt = {score: number; streak: number}
 export type Result = Receipt & {
@@ -63,5 +73,7 @@ export function resultShareText(
   date: string,
   {score, streak}: Receipt,
 ): string {
-  return `One Tree · ${date}\n${score}/100 · ${streak}-day streak`
+  const weather = weatherForDate(date)
+  const edition = weather ? `${date} · ${weatherNotes[weather].label}` : date
+  return `One Tree · ${edition}\n${score}/100 · ${streak}-day streak`
 }

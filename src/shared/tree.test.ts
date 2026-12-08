@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {test} from 'node:test'
 import {
   type Action,
@@ -6,13 +7,153 @@ import {
   dailyBrief,
   geometry,
   growOvernight,
+  random,
   rankedCuts,
   scoreAction,
   shiftDate,
   subtree,
+  weatherForDate,
 } from './tree.ts'
 
 const date = '2026-12-07'
+
+test('pre-weather rollover matches the archived growth, including its seeded bud', () => {
+  const growth = growOvernight(
+    createTree('one-tree/legacy'),
+    [
+      {cutId: 'root-0', wire: {branchId: 'root-1-0-tip', angle: 0.2}},
+      {cutId: 'root-0'},
+      {cutId: 'root-4'},
+    ],
+    date,
+  )
+  assert.equal(weatherForDate(date), null)
+  const digest = createHash('sha256')
+    .update(JSON.stringify(growth))
+    .digest('hex')
+  assert.equal(
+    digest,
+    '257c2f0149a81215915bb5a4ef70f768f41d971097ed74127416903788847f17',
+  )
+})
+
+test('weather is date-seeded and never repeats on adjacent days, even when the wind changes direction', () => {
+  const dates = Array.from({length: 730}, (_, i) => shiftDate(date, i + 1))
+  const weather = dates.map(weatherForDate)
+  assert.deepEqual(weather.slice(0, 5), [
+    'bloom',
+    'frost',
+    'bloom',
+    'rain',
+    'frost',
+  ])
+  assert.deepEqual(dates.toReversed().map(weatherForDate), weather.toReversed())
+  assert.deepEqual(
+    new Set(weather),
+    new Set(['wind-left', 'wind-right', 'frost', 'bloom', 'rain', 'calm']),
+  )
+  const kind = (entry?: (typeof weather)[number]) => entry?.split('-')[0]
+  assert.ok(weather.every((entry, i) => kind(entry) !== kind(weather[i + 1])))
+})
+
+test('frost lowers the threshold to 25%, keeps wire bends, and delays growth until the thaw', () => {
+  const tree = createTree('one-tree/frost')
+  const tip = geometry(tree).find(branch => branch.tip && branch.socket === 5)
+  assert.ok(tip)
+  const votes = [
+    {cutId: 'root-0', wire: {branchId: tip.id, angle: 0.2}},
+    {cutId: 'root-1'},
+    {cutId: 'root-2'},
+    {cutId: 'root-3'},
+  ]
+  const frost = growOvernight(tree, votes, '2026-12-09')
+  assert.ok(votes.every(({cutId}) => frost.removed.includes(cutId)))
+  assert.deepEqual(growOvernight(tree, votes, '2026-12-17').removed, [])
+  assert.deepEqual(frost.buds, [])
+  assert.equal(
+    frost.tree.branches.find(branch => branch.id === tip.id)?.bend,
+    0.2,
+  )
+  const dormant = growOvernight(
+    {branches: tree.branches.slice(0, 1)},
+    votes,
+    '2026-12-09',
+  )
+  assert.deepEqual(dormant.tree.branches, [])
+  assert.equal(dailyBrief(dormant.tree, '2026-12-10').title, 'Rest day')
+  assert.ok(growOvernight(dormant.tree, [], '2026-12-10').buds.length > 0)
+})
+
+test('bloom extends surviving tips farther than calm', () => {
+  const tree = createTree('one-tree/bloom')
+  const bloom = growOvernight(tree, [], '2026-12-08')
+  const calm = growOvernight(tree, [], '2026-12-17')
+  const tips = new Set(
+    geometry(tree)
+      .filter(branch => branch.tip)
+      .map(branch => branch.id),
+  )
+  const calmLengths = new Map(
+    calm.tree.branches.map(branch => [branch.id, branch.length]),
+  )
+  const lengths = bloom.tree.branches.filter(branch => tips.has(branch.id))
+  assert.ok(
+    lengths.every(
+      branch => branch.length >= (calmLengths.get(branch.id) ?? Infinity),
+    ),
+  )
+  assert.ok(
+    lengths.some(
+      branch => branch.length > (calmLengths.get(branch.id) ?? Infinity),
+    ),
+  )
+})
+
+test('rain adds one extra bud to each tip with room, even at an already full canopy', () => {
+  const tree = createTree('one-tree/rain')
+  assert.ok(tree.branches.length > 34)
+  const growth = growOvernight(tree, [], '2026-12-11')
+  const tips = geometry(tree).filter(branch => branch.tip)
+  const extra = geometry(growth.tree).filter(branch =>
+    growth.buds.includes(branch.id),
+  )
+  assert.ok(extra.length > 0)
+  const parents = new Set(extra.map(branch => branch.parent))
+  assert.equal(parents.size, extra.length)
+  for (const tip of tips) {
+    // These tips have room in any direction, even after regular extension.
+    if (tip.x > 45 && tip.x < 315 && tip.y > 49 && tip.y < 203)
+      assert.ok(parents.has(tip.id))
+  }
+  for (const bud of extra) {
+    assert.ok(tips.some(tip => tip.id === bud.parent))
+    assert.ok(bud.x >= 29 && bud.x <= 331 && bud.y >= 33 && bud.y <= 219)
+  }
+})
+
+test('both winds pull the same seeded bud headings toward the stated direction', () => {
+  for (const [day, side] of [
+    ['2026-12-13', 1],
+    ['2026-12-16', -1],
+  ] as const) {
+    const rng = random(`${day}/growth`)
+    const sockets = [-2.95, -0.04, -2.83, -0.32, -2.68, -0.89, -1.95]
+      .map((angle, socket) => ({angle, socket, order: rng()}))
+      .sort((a, b) => a.order - b.order)
+    const growth = growOvernight({branches: []}, [], day)
+    assert.equal(growth.buds.length, 3)
+    for (const [i, bud] of growth.tree.branches.entries()) {
+      const socket = sockets[i]
+      assert.ok(socket && bud.socket === socket.socket)
+      const calmHeading = socket.angle + (rng() - 0.5) * 0.32
+      assert.ok(side * (Math.cos(bud.angle) - Math.cos(calmHeading)) > 0)
+      // Skip the length, curve, and leaf draws.
+      rng()
+      rng()
+      rng()
+    }
+  }
+})
 
 test('the same seeded tree and votes produce 180 deterministic snapshots and bounded scores', () => {
   let tree = createTree('one-tree/test')

@@ -9,7 +9,7 @@ import {
   redis,
   runWithContext,
 } from '@devvit/web/server'
-import type {T1, T3} from '@devvit/web/shared'
+import type {T1, T2, T3} from '@devvit/web/shared'
 import {
   Endpoint,
   type Preview,
@@ -62,8 +62,11 @@ let lostPostResponse: boolean
 
 const server = createServer(async (req, rsp) => {
   const name = req.headers['x-test-user']
-  const userId =
-    name === 'Alice' ? 't2_alice' : name === 'Bob' ? 't2_bob' : undefined
+  const userId: T2 | undefined =
+    typeof name === 'string' &&
+    ['Alice', 'Bob', 'Cara', 'Dev', 'Eve', 'Finn'].includes(name)
+      ? `t2_${name.toLowerCase()}`
+      : undefined
   const testContext: Context = {
     appName: 'one-tree',
     appSlug: 'one-tree',
@@ -338,6 +341,8 @@ test('midnight applies real votes and wire once, while past posts keep their own
     tree: original.tree,
     removed: forecast.community.removed,
     buds: forecast.community.buds,
+    cutters: {'root-0': ['Alice']},
+    mine: {cut: {fell: true, others: 0}, wire: 'bent'},
   })
   assert.equal(
     view.tree.branches.find(branch => branch.id === tip.id)?.bend,
@@ -354,6 +359,88 @@ test('midnight applies real votes and wire once, while past posts keep their own
     await cut({cutId}, {post: 't3_tree2'})
   ).json()
   assert.equal(result.streak, 2)
+
+  const key = `tree:${next}:snapshot`
+  const legacy = JSON.parse(read(key) ?? '')
+  delete legacy.nightVotes
+  write(key, JSON.stringify(legacy))
+  assert.deepEqual((await today({post: 't3_tree2'})).yesterday, view.yesterday)
+})
+
+test('the Frost reveal reports actual support, lost wires, and at most three names per cut', async () => {
+  mock.timers.setTime(Date.parse('2026-12-09T10:00:00Z'))
+  await install()
+  const tip = geometry((await today()).tree).find(
+    branch => branch.tip && branch.socket === 1,
+  )
+  assert.ok(tip)
+  const response = await cut({
+    cutId: 'root-0',
+    wire: {branchId: tip.id, angle: 0.2},
+  })
+  const {result}: SubmitResponse = await response.json()
+  assert.match(result.share, /^One Tree · 2026-12-09 · Frost\n/)
+  assert.deepEqual(await (await share()).json(), {status: 'posted'})
+  assert.deepEqual(comments, [{id: pinned, text: result.share, runAs: 'USER'}])
+
+  for (const user of ['Eve', 'Dev', 'Cara', 'Bob']) {
+    assert.equal((await cut({cutId: 'root-1'}, {user})).status, 200)
+  }
+  assert.equal((await cut({cutId: 'root-1-0'}, {user: 'Finn'})).status, 200)
+  mock.timers.setTime(Date.parse('2026-12-10T00:00:00Z'))
+  assert.equal((await schedule()).status, 200)
+
+  const post = 't3_tree2'
+  const alice = (await today({post})).yesterday
+  assert.deepEqual(alice?.mine, {
+    cut: {fell: false, percent: 16, threshold: 25},
+    wire: 'fell',
+  })
+  assert.deepEqual(alice.cutters, {
+    'root-1': ['Bob', 'Cara', 'Dev'],
+    'root-1-0': ['Finn'],
+  })
+  assert.deepEqual(alice.buds, [])
+  assert.deepEqual((await today({post, user: 'Bob'})).yesterday?.mine, {
+    cut: {fell: true, others: 3},
+  })
+  assert.deepEqual((await today({post, user: 'Finn'})).yesterday?.mine, {
+    cut: {fell: true, others: 4},
+  })
+  const guest = (await today({post, user: 'Guest'})).yesterday
+  assert.equal(guest?.mine, undefined)
+  assert.deepEqual(guest?.cutters, alice.cutters)
+})
+
+test('the reveal uses all tenders for the 34% threshold and reports canceled wire bends', async () => {
+  await install()
+  const tip = geometry((await today()).tree).find(
+    branch => branch.tip && branch.socket === 5,
+  )
+  assert.ok(tip)
+  assert.equal(
+    (await cut({cutId: 'root-0', wire: {branchId: tip.id, angle: 0.2}})).status,
+    200,
+  )
+  assert.equal(
+    (
+      await cut(
+        {cutId: 'root-1', wire: {branchId: tip.id, angle: -0.2}},
+        {user: 'Bob'},
+      )
+    ).status,
+    200,
+  )
+  assert.equal((await cut({cutId: 'root-2'}, {user: 'Cara'})).status, 200)
+  midnight()
+  assert.equal((await schedule()).status, 200)
+  const yesterday = (await today({post: 't3_tree2'})).yesterday
+  assert.deepEqual(yesterday?.removed, [])
+  assert.deepEqual(yesterday?.cutters, {})
+  assert.deepEqual(yesterday?.mine, {
+    cut: {fell: false, percent: 33, threshold: 34},
+    wire: 'unchanged',
+  })
 })
 
 test('opening after a missed day grows each version from the one shared tree', async () => {

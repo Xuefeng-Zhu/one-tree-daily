@@ -1,7 +1,9 @@
 import {requestExpandedMode} from '@devvit/web/client'
 import {dayStart} from '../shared/api.ts'
+import {weatherForDate} from '../shared/tree.ts'
 import {createPainter} from './art.ts'
 import {getPreview} from './fetch.ts'
+import {showWeather} from './weather.ts'
 
 function element<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id)
@@ -36,6 +38,8 @@ async function refresh() {
     date.textContent = `${dateFormat.format(dayStart(preview.date))} UTC`
     date.hidden = false
     brief.textContent = preview.briefTitle
+    const weather = weatherForDate(preview.date)
+    showWeather(element('splash-weather'), weather)
     const {tenders, lastNight} = preview
     community.textContent = preview.open
       ? `${tenders} ${tenders === 1 ? 'tender' : 'tenders'} today`
@@ -56,6 +60,7 @@ async function refresh() {
         : 'Watch the tree'
     art.show({
       tree: preview.tree,
+      weather,
       winter: preview.date.slice(5, 7) === '12',
       buds: lastNight ? new Set(lastNight.buds) : undefined,
     })

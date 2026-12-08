@@ -35,6 +35,10 @@ body.splash {
   letter-spacing: -0.025em;
 }
 
+#splash-weather {
+  margin-top: 5px;
+}
+
 .splash-community,
 .splash-note {
   color: var(--muted);
