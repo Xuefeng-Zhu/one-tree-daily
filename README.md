@@ -1,55 +1,73 @@
 # One Tree
 
-One subreddit tends a single bonsai. Each UTC day brings a new brief, such as making room for the moon, and each signed-in Redditor gets one cut and can wire one surviving tip. Overnight, the community’s choices shape the same tree.
+One subreddit tends a single bonsai, and today's cuts and wire bends shape the tree everyone plays on tomorrow.
 
-## Daily loop
+[Play on Reddit](https://www.reddit.com/r/one_tree_daily_play/?playtest=one-tree-daily) · [Devpost](https://devpost.com/software/one-tree) · [YouTube trailer](https://youtu.be/Mg598DspRDA)
 
-1. Open the garden from the daily post. Watch yesterday’s branches fall and buds open, or select **Skip**. The first edition starts with a freshly planted tree. Visitors can watch before signing in.
-2. Hover, tap, or drag near a branch to preview or select a cut. The **Brief fit** meter responds to the changing silhouette. After selecting a branch, choose **Wire** to bend a surviving tip. Use the arrow keys to select a branch or tip, and **[** and **]** to bend a tip with the keyboard.
-3. Confirm to see your score, streak, agreement with other tenders, and the overnight forecast. A result compares your fitness gain with the best cut-only move from the same starting tree. A solo tender sees a welcome message until others join.
-4. Select **Post to comments** to share the date, score, and streak under your Reddit username in the daily post’s pinned score thread. If Reddit declines the action, the game offers the same text to copy.
-5. At midnight UTC, a branch falls if at least 34% of tenders, rounded up to a minimum of one, chose it or one of its ancestors. Surviving tips grow where there is room, and the median wire bend is applied to each surviving wired tip. On quiet days the tree grows with zero votes. The countdown leads to the next edition when it opens.
+## How to play
+
+1. Open today's Reddit post, sign in, and select **Tend the tree**. Read the day's brief.
+2. Tap or drag near a branch to choose your cut. The **Brief fit** meter shows whether it helps you meet the goal.
+3. If you want to bend a surviving tip, select **Wire** and drag a marked tip.
+4. Confirm your cut to see your score, streak, how many others made a similar cut, and a preview of tomorrow's tree based on the votes so far.
+
+## Why it's a daily Reddit game
+
+- Everyone starts with the same tree and gets one cut per UTC day. Gold marks show where other players cut, and you can check how many chose the same branch before you commit.
+- Each post sets a shared brief, like making room for the moon or balancing the canopy. Weather changes the overnight rules. Frost, for example, makes cuts easier to pass and stops new buds from forming.
+- At midnight UTC, votes decide which branches fall and how surviving tips bend. Come back to see whether your branch fell. Tend on consecutive days to keep your streak.
+- Choose **Share to comments** to share your score and streak in the daily post's pinned score thread. The shared result keeps your cut a surprise.
+
+## Accessibility and polish
+
+- With the tree focused, use arrow keys to select a branch or tip. In **Wire** mode, use `[` and `]` to bend the tip.
+- The overnight replay is skippable. Reduced motion skips the replay and cut animation and keeps the before-and-after views.
+- Mute sound from the garden. The game works without Web Audio and remembers your preference when local storage is available.
+- Visitors can watch without signing in. The Reddit post has a plain-text fallback, and score sharing offers clipboard copy or selectable text when direct posting is unavailable.
 
 ## Architecture
 
-- `public/splash.html` is the inline post view. It shows a static Canvas preview, the daily brief, and the tender count. Its button opens `public/game.html` in Devvit’s expanded mode. The expanded view keeps the canvas art, preview meter, replay, sound toggle, and reduced-motion support.
-- `src/shared/tree.ts` holds the deterministic seeded tree, brief selection, fitness, scoring, and growth. The client previews a cut locally. The server validates the cut and optional wire from the post’s saved tree and computes the ranked score using the same model.
-- `src/server` reads the post and player from Reddit context. Redis transactions commit the vote, ranked receipt, and streak together. A repeated submission returns the saved score and streak with up-to-date community feedback. Rollover watches the same state and the closing day’s votes so a racing cut and rollover have a consistent order.
-- The `daily-tree` scheduler runs at `00:00 UTC` with cron `0 0 * * *`. The install trigger and **Open today’s One Tree** moderator menu item share the same rollover and publication logic. Editions start at 1 and advance with UTC dates. A missed day is rolled forward with its recorded votes before posting the current edition. A publication lease and the date in Reddit post data let retries recover a post already created. [Devvit Scheduler](https://developers.reddit.com/docs/capabilities/server/scheduler)
-- The server creates one pinned score thread per daily post and submits a spoiler-free reply with `runAs: 'USER'` after the player presses the share button. If an unapproved build attributes a comment to the app, it removes that comment and falls back to copy. [Reddit score comment guide](https://developers.reddit.com/docs/guides/best-practices/game-score-comments)
+- `public/splash.html` shows the tree, brief, and tender count in the Reddit post. It opens `public/game.html` in Devvit's expanded mode.
+- `src/shared/tree.ts` provides deterministic briefs, scoring, and growth. The client previews moves locally. The server validates them against the day's opening tree and scores the gain against the best cut-only move.
+- `src/server/db.ts` commits the vote, score, and streak together in Redis. Retries return the saved score and streak with current feedback. Rollover watches the closing day's votes. A branch falls if at least 34% of players who tended chose it or an ancestor. Frost lowers the threshold to 25%. The required vote count rounds up, with a minimum of one. Each surviving wired tip takes the median bend.
+- The `daily-tree` scheduler runs at midnight UTC (`0 0 * * *`). The install trigger and **Open today’s One Tree** moderator action use the same publication logic. Editions start at 1 and advance with UTC dates. The server rolls through missed dates before publishing today's post. A Redis lease and the date in Reddit post data let retries recover an already-created post. [Devvit Scheduler](https://developers.reddit.com/docs/capabilities/server/scheduler)
+- The server pins a score thread and posts a reply with `runAs: 'USER'` when the player shares. If Reddit attributes the reply to the app, the server attempts to delete it and offers the score for copying. [Reddit score comment guide](https://developers.reddit.com/docs/guides/best-practices/game-score-comments)
 
 ## Redis keys
 
-Devvit scopes these keys to the subreddit installation. Dates use `YYYY-MM-DD` in UTC.
+Devvit scopes Redis to each subreddit installation. Dates use `YYYY-MM-DD` in UTC. [Devvit Redis](https://developers.reddit.com/docs/capabilities/server/redis)
 
-| Key                                                                | Value                                                                                                                     |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `tree:{subredditId}:state`                                         | Current tree version, first edition date, seeded brief, and overnight diff                                                |
-| `tree:{date}:snapshot`                                             | Immutable opening tree and brief for the date, plus tender count, fallen branch IDs, and new bud IDs from the prior night |
-| `tree:{date}:cuts`                                                 | Hash from Reddit user ID to the accepted cut, optional wire, and Reddit username                                          |
-| `tree:{date}:user:{userId}`                                        | Ranked action, authoritative score, and streak at the time of play                                                        |
-| `tree:streak:{userId}`                                             | Most recent tending date and consecutive-day count                                                                        |
-| `tree:post-date:{postId}`                                          | UTC date tied to a daily post                                                                                             |
-| `tree:{date}:post` and `tree:{date}:publish-lock`                  | Publication status or post ID and URL, plus a short-lived publication lease                                               |
-| `tree:score-thread:{postId}` and `tree:score-thread:{postId}:lock` | Pinned comment ID and pin status, plus a short-lived creation lease                                                       |
-| `tree:{date}:shared:{userId}`                                      | Short-lived share claim or posted receipt marker                                                                          |
+| Key                                                                | Value                                                                                                     |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `tree:{subredditId}:state`                                         | Current dated snapshot                                                                                    |
+| `tree:{date}:snapshot`                                             | Opening tree, first edition date, brief, and the previous night's changes and vote summary when available |
+| `tree:{date}:cuts`                                                 | User ID to cut, optional wire, and username                                                               |
+| `tree:{date}:user:{userId}`                                        | Saved move, score, and streak                                                                             |
+| `tree:streak:{userId}`                                             | Last tending date and consecutive-day count                                                               |
+| `tree:hints:{userId}`                                              | Hints the player has seen                                                                                 |
+| `tree:post-date:{postId}`                                          | Date tied to a Reddit post                                                                                |
+| `tree:{date}:post` and `tree:{date}:publish-lock`                  | Publication status or post ID and URL, plus a short-lived publication lease                               |
+| `tree:score-thread:{postId}` and `tree:score-thread:{postId}:lock` | Comment ID and pin status, plus a short-lived creation lease                                              |
+| `tree:{date}:shared:{userId}`                                      | Short-lived share claim or posted marker                                                                  |
 
 ## Develop and playtest
 
-Use Node 24 and Devvit CLI 0.15.6. In the provided workspace, set `export PATH=/workspace/tools/node24/bin:$PATH` first.
+Use Node 24 and Devvit CLI 0.15.6.
 
 ```sh
 npm install
 npm test
 ```
 
-The test script runs type checking, lint, unit tests, and both esbuild bundles. Server tests use local Reddit and Redis fixtures.
+`npm test` runs type checking, lint, unit tests, and both esbuild bundles. Server tests use local Reddit and Redis fixtures.
 
-Set `devvit.json`’s `name` to your registered app slug before connecting to Reddit. With a developer account and a subreddit you moderate, run:
+Set `name` in `devvit.json` to your registered app slug. Sign in with your Reddit developer account and use a subreddit you moderate.
 
 ```sh
 npx devvit login
-npx devvit playtest r/<sub>
+npx devvit playtest r/your_test_subreddit
 ```
 
-The install trigger creates the first daily post. For an existing installation, use **Open today’s One Tree** in the subreddit moderator menu. During playtest, use the app owner account to verify the comment is attributed to the player. Reddit enables user attribution for everyone after the app version is approved. [Devvit user actions](https://developers.reddit.com/docs/capabilities/server/userActions)
+The install trigger creates the first daily post. On an existing installation, use **Open today’s One Tree** in the subreddit moderator menu. During playtest, use the app owner's account to verify comment attribution. Reddit enables user attribution for all players after app approval. [Devvit user actions](https://developers.reddit.com/docs/capabilities/server/userActions)
+
+To try another day in the web prototype, open One Tree in the test harness and add `?date=YYYY-MM-DD` to the game URL. [Web test harness](https://gotd-pocs-3.vercel.app)

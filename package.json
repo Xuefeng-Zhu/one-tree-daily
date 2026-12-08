@@ -2,6 +2,7 @@
   "private": true,
   "name": "one-tree",
   "version": "0.0.0",
+  "description": "A daily Reddit game where one subreddit tends a shared bonsai.",
   "license": "BSD-3-Clause",
   "type": "module",
   "scripts": {

@@ -25,7 +25,7 @@
     "items": [
       {
         "label": "Open today’s One Tree",
-        "description": "Create today’s One Tree post or open the existing post.",
+        "description": "Open today’s post or create it if needed.",
         "location": "subreddit",
         "endpoint": "/internal/on/menu/new-post",
         "forUserType": "moderator"
